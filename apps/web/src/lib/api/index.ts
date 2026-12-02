@@ -1,4 +1,5 @@
 import {
+  BadBody,
   BadRateLimit,
   BadToken,
   isFileField,
@@ -21,6 +22,17 @@ export function showApiError(response: {
   message: string
   data?: unknown
 }): void {
+  // the generic body error says nothing useful without its reason
+  if (response.kind === BadBody.kind) {
+    const reason = (response.data as { reason?: unknown } | null)?.reason
+    toast.error(
+      typeof reason === 'string' && reason
+        ? `${response.message} ${reason}`
+        : response.message
+    )
+    return
+  }
+
   if (response.kind !== BadRateLimit.kind) {
     toast.error(response.message)
     return

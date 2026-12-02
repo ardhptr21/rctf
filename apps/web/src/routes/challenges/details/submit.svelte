@@ -83,6 +83,9 @@
   let proofInput = $state<HTMLInputElement | null>(null)
   let linkList = $state<HTMLElement | null>(null)
   let evidenceErrors = $state<EvidenceErrors>({})
+  // the flag field's own problem, from the form's checks; wrong flags and
+  // other server answers come as a toast
+  let flagError = $state<string | null>(null)
 
   function resetEvidence() {
     aiLinks = ['']
@@ -134,6 +137,17 @@
     onError: response => {
       showApiError(response)
     },
+    // the form's own checks failed: show each problem by its field, and say
+    // so in a toast too, since the field may be scrolled out of view
+    onInvalid: errors => {
+      flagError = errors.flag ?? errors._form ?? null
+      evidenceErrors = {
+        aiLinks: errors.aiLinks ?? evidenceErrors.aiLinks,
+        proof: errors.proof ?? evidenceErrors.proof,
+      }
+      const first = Object.values(errors).find(Boolean)
+      toast.error(first ?? "The submission isn't valid.")
+    },
   })
 
   $effect(() => {
@@ -143,7 +157,11 @@
   function handleSubmit(event: SubmitEvent) {
     event.preventDefault()
     const flag = (form.data.flag ?? '').trim()
-    if (!flag) return
+    flagError = null
+    if (!flag) {
+      flagError = 'Enter a flag.'
+      return
+    }
 
     evidenceErrors = validateEvidence({
       requireAiLinks,
@@ -153,7 +171,14 @@
       proof,
       maxProofSize,
     })
-    if (evidenceErrors.aiLinks || evidenceErrors.proof) return
+    if (evidenceErrors.aiLinks || evidenceErrors.proof) {
+      toast.error(
+        evidenceErrors.aiLinks ??
+          evidenceErrors.proof ??
+          "The submission isn't valid."
+      )
+      return
+    }
     // only what the CTF asks for is shown, so only that is sent
     form.setData({
       flag,
@@ -322,9 +347,10 @@
             spellcheck="false"
             data-flag-input
             aria-label="Flag"
-            aria-invalid={!!form.errors._form || undefined}
+            aria-invalid={!!(flagError ?? form.errors._form) || undefined}
             disabled={form.submitting}
             bind:value={form.data.flag}
+            oninput={() => (flagError = null)}
           />
         {/if}
         <button
@@ -339,6 +365,10 @@
           {/if}
         </button>
       </submit-row>
+      {#if flagError && submitState !== 'solved'}
+        <evidence-error role="alert" data-flag-error>{flagError}</evidence-error
+        >
+      {/if}
     </form>
   {/if}
 </challenge-submit>
@@ -509,6 +539,10 @@
     display: block;
     font-size: var(--step--1);
     color: var(--foreground-destructive);
+
+    &[data-flag-error] {
+      margin-block-start: var(--space-3xs);
+    }
   }
 
   submit-row {

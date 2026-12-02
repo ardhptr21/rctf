@@ -160,7 +160,7 @@ export const SubmitFlagRouteV2 = defineRoute({
   body: z.object({
     flag: z
       .string()
-      .check(z.maxLength(1024))
+      .check(z.maxLength(1024, 'The flag is longer than 1024 characters.'))
       .check(z.describe('Maximum length `1024`.')),
     aiLinks: z.optional(AiLinksSchema),
     proof: z.optional(

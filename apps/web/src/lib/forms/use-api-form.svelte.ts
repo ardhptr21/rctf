@@ -13,6 +13,9 @@ export interface UseApiFormConfig<TRoute extends AnyRouteDefinition> {
   defaults?: Partial<InlineArgs<TRoute>>
   onSuccess?: (response: RouteSuccessResponse<TRoute>) => void
   onError?: (response: RouteErrorResponse<TRoute>) => void
+  // the form's own checks failed, so nothing was sent; forms that don't
+  // show every field's error should report these
+  onInvalid?: (errors: Partial<Record<string, string>>) => void
 }
 
 export function useApiForm<TRoute extends AnyRouteDefinition>(
@@ -102,7 +105,10 @@ export function useApiForm<TRoute extends AnyRouteDefinition>(
     if (submitting) return
     errors = {}
 
-    if (!validateAll()) return
+    if (!validateAll()) {
+      config.onInvalid?.(errors as Partial<Record<string, string>>)
+      return
+    }
 
     submitting = true
 

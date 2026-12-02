@@ -98,7 +98,8 @@ export const FileFieldSchema = z
   })
   .check(
     z.refine((file: FileField) => UPLOAD_FILE_NAME_PATTERN.test(file.name), {
-      message: 'Invalid upload file name',
+      message:
+        "The file name is too long or uses a character that isn't allowed (/, \\ or :). Rename the file and try again.",
     })
   )
 
