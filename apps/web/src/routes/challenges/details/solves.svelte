@@ -227,6 +227,8 @@
     overflow-y: auto;
     overscroll-behavior: none;
     outline: none;
+    /* opaque so it scrolls on the compositor (see details.svelte) */
+    background: var(--background-l2);
   }
 
   solves-list {

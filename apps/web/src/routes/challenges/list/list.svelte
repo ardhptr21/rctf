@@ -220,6 +220,8 @@
     overflow-y: auto;
     overscroll-behavior: none;
     padding-block-end: var(--space-s);
+    /* opaque so it scrolls on the compositor (see details.svelte) */
+    background: var(--background-l1);
   }
 
   challenges-list-group-header {

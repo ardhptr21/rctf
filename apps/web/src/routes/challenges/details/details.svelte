@@ -188,6 +188,10 @@
     overflow-y: auto;
     overscroll-behavior: none;
     outline: none;
+    /* an opaque scroller lets Chrome scroll it on the compositor; on 1x
+       displays a transparent one is repainted every frame to keep LCD text,
+       which makes long descriptions and large images scroll with lag */
+    background: var(--background-l2);
   }
 
   details-footer {
