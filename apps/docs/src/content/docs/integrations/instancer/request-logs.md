@@ -10,7 +10,7 @@ rCTF can record every HTTP request that reaches a team's instance, and show the 
 2. **[Vector](https://vector.dev)** reads Traefik's logs and sends them to rCTF in batches, with a shared token.
 3. **rCTF** matches each request to the instance it reached, by hostname and time, and stores it.
 
-The Docker instancer also records [TCP connections](#tcp-connections) to `tcp-ssl` endpoints, with the start of what was sent each way. The Kubernetes instancer records HTTP requests only.
+The Docker instancer also records [TCP connections](#tcp-connections) to `tcp-ssl` endpoints (and to plain `tcp` ones, when [set up](/integrations/instancer/docker/#plain-tcp-endpoints)), with the start of what was sent each way. The Kubernetes instancer records HTTP requests only.
 
 ## rCTF
 

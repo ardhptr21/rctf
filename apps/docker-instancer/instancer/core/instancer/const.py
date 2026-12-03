@@ -19,6 +19,9 @@ class ContainerLabels(StrEnum):
 
     # Set on the tcplog proxy container; Vector ships the logs of containers with it
     TCPLOG = 'rctf.tcplog'
+    # On the tcplog proxy: "<public host>=<listen port>;..." for its plain tcp
+    # routes, to find the host port Docker published each one on
+    TCP_PUBLISHED = 'io.es3n1n.instancer.tcp_published'
 
 
 def get_search_filters(challenge_name: str, team_id: str) -> dict[str, dict | list | str]:

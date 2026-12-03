@@ -108,6 +108,14 @@ $ <red>cp</red> /etc/letsencrypt/live/instancer.example.com/privkey.pem deploy/d
 
 Traefik loads these at startup and doesn't watch the file config (`watch: false{:yaml}`), so restart the Traefik container after renewing or replacing the certificate.
 
+### Plain TCP endpoints
+
+Every TCP instance shares Traefik's port `1337{:ts}`, and Traefik tells them apart by the hostname the client sends in its TLS handshake. So by default a `<green>tcp</green>` expose is served as `<green>tcp-ssl</green>`, and players connect with `$ <red>ncat</red> <dim>--ssl</dim>`. A challenge whose own client can't speak TLS can't reach it that way.
+
+For those, set `TCP_PORT_RANGE` in the instancer's `.env{:file}` to a range of host ports, such as `20000-20999{:ts}`. Each `<green>tcp</green>` expose then gets its own free port from that range, and players connect to `<hostPrefix>-<uid>.<INSTANCES_HOST>:<port>` with plain TCP; the challenge page shows `nc <host> <port>`. Open the range in the host's firewall. `<green>tcp-ssl</green>` exposes are unchanged.
+
+The port is published by the instance's [tcplog proxy](/integrations/instancer/request-logs/#tcp-connections), so plain TCP needs its image: without it, instances with a `<green>tcp</green>` expose fail to start. The proxy joins one extra, non-internal network for this; the challenge container stays on its internal one.
+
 ### Docker daemon address pool
 
 Every instanced challenge creates its own Docker network, so the daemon's default address pool can run out after roughly 30 networks. When that happens, `$ <red>docker</red> network create` fails with `could not find an available, non-overlapping IPv4 address pool`.
@@ -220,6 +228,6 @@ instancerConfig:
 | --- | --- |
 | `<yellow>RCTF_FLAG</yellow>` | The first configured flag as a plain string, or an empty string when the challenge has no flags. Same value as the `<red>rctf.osec.io/flag</red>` annotation on the [Kubernetes instancer](/integrations/instancer/kubernetes#the-flags-inside-pods). |
 | `<yellow>RCTF_FLAGS</yellow>` | JSON list with one entry per configured flag, each shaped as `{"provider": "flags/static", "flag": "..."}{:json}`, for the team that started the instance. Same shape as the `<red>rctf.osec.io/flags</red>` annotation on the [Kubernetes instancer](/integrations/instancer/kubernetes#the-flags-inside-pods). |
-| `<yellow>RCTF_EXPOSED_HOSTNAMES</yellow>` | JSON list with one entry per `<red>expose</red>` item, each shaped as `{"kind", "hostPrefix", "host", "port", "containerName", "containerPort", "title"?}{:json}`. Same shape as the `<red>rctf.osec.io/exposed-hostnames</red>` annotation on the Kubernetes instancer. Hidden endpoints (`shouldDisplay: false{:yml}`) are included, and `<green>tcp</green>` exposes appear as `<green>tcp-ssl</green>` since that is how they're routed. |
+| `<yellow>RCTF_EXPOSED_HOSTNAMES</yellow>` | JSON list with one entry per `<red>expose</red>` item, each shaped as `{"kind", "hostPrefix", "host", "port", "containerName", "containerPort", "title"?}{:json}`. Same shape as the `<red>rctf.osec.io/exposed-hostnames</red>` annotation on the Kubernetes instancer. Hidden endpoints (`shouldDisplay: false{:yml}`) are included, and `<green>tcp</green>` exposes appear as `<green>tcp-ssl</green>` since that is how they're routed, unless [plain TCP](#plain-tcp-endpoints) is set up: then they stay `<green>tcp</green>` with a `port` of `null{:json}`, because the port is picked when the instance starts. |
 
 Both `$RCTF_FLAGS` and `${RCTF_FLAGS}` forms substitute. Substitution is applied per value: only values that reference at least one of the placeholders above are processed, and every other value is delivered byte-for-byte unchanged, so literal `$` sequences in passwords or connection strings are safe. Within a processed value, unknown placeholders such as `${OTHER}` pass through untouched.

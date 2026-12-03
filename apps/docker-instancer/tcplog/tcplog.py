@@ -11,7 +11,8 @@ TCPLOG_FLUSH_SECONDS, when something changed) and once more when it closes;
 all lines for a connection share its `id`, and the last one has `open: false`.
 
 Configured from the environment:
-  TCPLOG_ROUTES       JSON list of {"listen": port, "target": "host:port", "host": public hostname}
+  TCPLOG_ROUTES       JSON list of {"listen": port, "target": "host:port", "host": public hostname,
+                      "proxyProtocol": false for routes players reach directly (default true)}
   TCPLOG_MAX_BYTES    bytes kept per direction, default 16384
   TCPLOG_FLUSH_SECONDS  default 30
 """
@@ -53,6 +54,8 @@ class Route:
     target_host: str
     target_port: int
     host: str
+    # Traefik sends a PROXY header first; plain tcp routes get players directly
+    proxy_protocol: bool = True
 
 
 @dataclass
@@ -134,6 +137,7 @@ def parse_routes(raw: str) -> list[Route]:
                 target_host=target_host,
                 target_port=int(target_port),
                 host=str(item['host']),
+                proxy_protocol=bool(item.get('proxyProtocol', True)),
             )
         )
     if not routes:
@@ -225,11 +229,14 @@ class Proxy:
 
     async def handle(self, route: Route, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         peer = writer.get_extra_info('peername') or ('', None)
-        try:
-            source, leftover = await read_proxy_header(reader)
-        except (asyncio.IncompleteReadError, ConnectionError, OSError):
-            writer.close()
-            return
+        source: tuple[str, int] | None = None
+        leftover = b''
+        if route.proxy_protocol:
+            try:
+                source, leftover = await read_proxy_header(reader)
+            except (asyncio.IncompleteReadError, ConnectionError, OSError):
+                writer.close()
+                return
         client_ip, client_port = source or (peer[0], peer[1])
         session = Session(host=route.host, client_ip=client_ip, client_port=client_port, max_bytes=self.max_bytes)
         self.open[session.id] = session

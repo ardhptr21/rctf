@@ -56,6 +56,17 @@ class Settings(BaseSettings):
     # (conf/tcplog-transport.yml); empty uses Traefik's deprecated service label
     TCPLOG_SERVERS_TRANSPORT: str = 'tcplog@file'
 
+    # Plain TCP exposes ("tcp"), for challenge clients that can't speak TLS. Empty
+    # serves them as tcp-ssl, as before. Set to a host port range such as
+    # "20000-20999": each tcp expose then gets a free port from it, published by the
+    # instance's tcplog proxy (so the tcplog image is required), and players connect
+    # with plain `nc <host> <port>`. Open the range in the host's firewall.
+    TCP_PORT_RANGE: str = ''
+
+    @property
+    def plain_tcp_enabled(self) -> bool:
+        return bool(self.TCP_PORT_RANGE.strip())
+
     @property
     def cache_connection_url(self) -> str:
         return f'redis://:{self.REDIS_PASSWORD.get_secret_value()}@{self.REDIS_HOST}:{self.REDIS_PORT_NUMBER}'

@@ -25,7 +25,13 @@ from instancer.core.instancer.containers import (
     instance_exists,
 )
 from instancer.core.instancer.networks import cleanup_networks, create_networks, create_routing_network
-from instancer.core.instancer.traefik import build_exposed_hostnames, extract_exposes
+from instancer.core.instancer.traefik import (
+    PROXIED_KINDS,
+    apply_published_ports,
+    build_exposed_hostnames,
+    extract_exposes,
+    published_ports,
+)
 from instancer.core.instancer.volumes import cleanup_volumes, create_volumes
 from instancer.protocol import types as protocol
 from instancer.util.expiration import get_effective_expiration
@@ -80,6 +86,24 @@ async def _tcplog_available(docker: Docker) -> bool:
     return True
 
 
+async def _tcp_routing(docker: Docker, form: protocol.RCTFCreateInstanceForm) -> tuple[bool, bool]:
+    """Whether tcp exposes go through the tcplog proxy, and whether any is plain tcp.
+
+    Call after `build_exposed_hostnames`, which leaves tcp exposes as tcp only
+    when plain TCP is set up. Plain tcp is published by the proxy, so without
+    the tcplog image the instance can't start.
+    """
+    tcp_via_proxy = any(expose.kind in PROXIED_KINDS for expose in form.expose) and await _tcplog_available(docker)
+    plain_tcp = any(expose.kind == protocol.ExposeKind.TCP for expose in form.expose)
+    if plain_tcp and not tcp_via_proxy:
+        logger.error(
+            f'Plain tcp expose needs the tcplog image {config.TCPLOG_IMAGE!r} and TCPLOG_ENABLED: '
+            f'{form.challenge_integration_id=}'
+        )
+        raise HTTPException(status_code=500, detail='Plain TCP is not available on this instancer. Contact admins.')
+    return tcp_via_proxy, plain_tcp
+
+
 async def _show_containers(containers: list[DockerContainer]) -> list[dict]:
     results = await asyncio.gather(*[c.show() for c in containers], return_exceptions=True)
     details: list[dict] = []
@@ -131,9 +155,7 @@ async def start_instance(form: protocol.RCTFCreateInstanceForm) -> protocol.RCTF
         volumes_created: dict[str, str] = {}
         indexed_endpoints: list[tuple[int, protocol.RCTFInstanceDetails.Endpoint]] = []
 
-        tcp_via_proxy = any(
-            expose.kind in {protocol.ExposeKind.TCP, protocol.ExposeKind.TCP_SSL} for expose in form.expose
-        ) and await _tcplog_available(docker)
+        tcp_via_proxy, plain_tcp = await _tcp_routing(docker, form)
 
         try:
             networks_created = await create_networks(docker, form.config.networks, common_labels)
@@ -168,13 +190,16 @@ async def start_instance(form: protocol.RCTFCreateInstanceForm) -> protocol.RCTF
                         exposes=exposes,
                         common_labels=common_labels,
                         svc_name=svc_name,
+                        svc_index=i,
                         routing_network=routing_network,
+                        networks_created=routing_networks_created,
                     )
                     if proxy is not None:
                         created_containers.append(proxy)
                 indexed_endpoints.extend(zip(expose_indices.get(svc_name, []), endpoints, strict=True))
 
             await asyncio.gather(*[container.start() for container in created_containers])
+            ports = published_ports(await _show_containers(created_containers)) if plain_tcp else {}
         except Exception as err:
             await cleanup_containers(created_containers)
             await cleanup_networks(docker, list(networks_created.values()) + routing_networks_created)
@@ -188,7 +213,9 @@ async def start_instance(form: protocol.RCTFCreateInstanceForm) -> protocol.RCTF
             )
             raise HTTPException(status_code=500, detail='Failed to start instance') from err
 
-        all_endpoints = [endpoint for _, endpoint in sorted(indexed_endpoints, key=lambda item: item[0])]
+        all_endpoints = apply_published_ports(
+            [endpoint for _, endpoint in sorted(indexed_endpoints, key=lambda item: item[0])], ports
+        )
         return protocol.RCTFInstanceDetails(
             status=protocol.InstanceStatus.STARTING,
             time_left_milliseconds=expires_at - timestamp_milliseconds(),
@@ -324,7 +351,9 @@ async def get_instance(challenge_name: str, team_id: str) -> protocol.RCTFInstan
 
         status = _get_highest_status(statuses)
 
-    endpoints = [endpoint for _, endpoint in sorted(indexed_endpoints, key=lambda item: item[0])]
+    endpoints = apply_published_ports(
+        [endpoint for _, endpoint in sorted(indexed_endpoints, key=lambda item: item[0])], published_ports(details)
+    )
     return protocol.RCTFInstanceDetails(
         status=status,
         endpoints=endpoints if expires_at else None,
@@ -370,7 +399,9 @@ async def renew_instance(form: protocol.RCTFRenewInstanceForm) -> protocol.RCTFI
             f'{instance_id=} new_expires_at={new_expires_at}'
         )
 
-        endpoints = [endpoint for _, endpoint in sorted(indexed_endpoints, key=lambda item: item[0])]
+        endpoints = apply_published_ports(
+            [endpoint for _, endpoint in sorted(indexed_endpoints, key=lambda item: item[0])], published_ports(details)
+        )
         return protocol.RCTFInstanceDetails(
             status=status,
             time_left_milliseconds=new_expires_at - timestamp_milliseconds(),

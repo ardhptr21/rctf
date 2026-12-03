@@ -13,11 +13,26 @@ KIND_TO_PORT = {
 }
 
 
+# a plain tcp endpoint's port until the proxy's published port is known
+UNPUBLISHED_PORT = 0
+# exposes the tcplog proxy carries, when there is one
+PROXIED_KINDS = frozenset({protocol.ExposeKind.TCP, protocol.ExposeKind.TCP_SSL})
+
+
 def coerce_tcp_exposes(exposes: list[protocol.InstancerExpose]) -> None:
+    """Serve tcp exposes as tcp-ssl, unless plain TCP is set up (TCP_PORT_RANGE)."""
+    if config.plain_tcp_enabled:
+        return
     for exp in exposes:
         if exp.kind != protocol.ExposeKind.TCP:
             continue
         exp.kind = protocol.ExposeKind.TCP_SSL
+
+
+def endpoint_port(kind: protocol.ExposeKind) -> int:
+    if kind == protocol.ExposeKind.TCP and config.plain_tcp_enabled:
+        return UNPUBLISHED_PORT
+    return KIND_TO_PORT[kind]
 
 
 def expose_host(expose: protocol.InstancerExpose, instance_id: str) -> str:
@@ -33,7 +48,8 @@ def build_exposed_hostnames(exposes: list[protocol.InstancerExpose], instance_id
             'kind': str(expose.kind),
             'hostPrefix': expose.host_prefix,
             'host': expose_host(expose, instance_id),
-            'port': KIND_TO_PORT[expose.kind],
+            # plain tcp ports are picked by Docker when the instance starts
+            'port': endpoint_port(expose.kind) or None,
             'containerName': expose.container_name,
             'containerPort': expose.container_port,
         }
@@ -57,7 +73,9 @@ def expose_ports(  # noqa: PLR0913
 
     With `tcp_via_proxy`, tcp-ssl exposes get no Traefik labels here: Traefik
     routes them to the container's tcplog proxy instead (`tcplog_proxy`). The
-    endpoints and the exposed-* labels are the same either way.
+    endpoints and the exposed-* labels are the same either way. Plain tcp
+    exposes never get Traefik labels: the proxy publishes a host port for them,
+    and their endpoints carry UNPUBLISHED_PORT until `apply_published_ports`.
     """
     to_expose = exposes.get(svc_name, [])
     coerce_tcp_exposes(to_expose)
@@ -73,7 +91,8 @@ def expose_ports(  # noqa: PLR0913
 
     # with nothing for Traefik to route here, leave the container out of
     # Traefik altogether, or it would get a default HTTP router
-    if any(not (tcp_via_proxy and expose.kind == protocol.ExposeKind.TCP_SSL) for expose in to_expose):
+    routed_elsewhere = PROXIED_KINDS if tcp_via_proxy else {protocol.ExposeKind.TCP}
+    if any(expose.kind not in routed_elsewhere for expose in to_expose):
         labels['traefik.enable'] = 'true'
         labels['traefik.docker.network'] = routing_network
 
@@ -86,12 +105,14 @@ def expose_ports(  # noqa: PLR0913
             protocol.RCTFInstanceDetails.Endpoint(
                 kind=expose.kind,
                 host=host,
-                port=KIND_TO_PORT[expose.kind],
+                port=endpoint_port(expose.kind),
             )
         )
 
         match expose.kind:
-            # TCP is not supported
+            # plain tcp: published by the tcplog proxy (`tcplog_proxy`)
+            case protocol.ExposeKind.TCP:
+                pass
 
             case protocol.ExposeKind.TCP_SSL if tcp_via_proxy:
                 pass
@@ -148,16 +169,25 @@ def tcplog_proxy(
     it to the proxy, with a PROXY v2 header carrying the player's address
     (through the TCPLOG_SERVERS_TRANSPORT serversTransport); the
     proxy listens on its own port per expose and forwards to the container.
-    Returns no routes when the container has no tcp-ssl exposes.
+
+    Plain tcp exposes get a route too, with `proxyProtocol: false` since players
+    connect straight to it, and no Traefik labels: the caller publishes their
+    listen ports on the host (`plain_tcp_listen_ports`).
+    Returns no routes when the container has no tcp or tcp-ssl exposes.
     """
     labels: dict[str, str] = {}
     routes: list[dict] = []
     for i, expose in enumerate(exposes.get(svc_name, [])):
-        if expose.kind != protocol.ExposeKind.TCP_SSL:
-            continue
-        router_name = f'{config.PREFIX}-{instance_id}-{svc_name}-{i}'
         host = expose_host(expose, instance_id)
         listen = TCPLOG_FIRST_PORT + i
+        target = f'{target_host}:{expose.container_port}'
+
+        if expose.kind == protocol.ExposeKind.TCP and config.plain_tcp_enabled:
+            routes.append({'listen': listen, 'target': target, 'host': host, 'proxyProtocol': False})
+            continue
+        if expose.kind not in PROXIED_KINDS:
+            continue
+        router_name = f'{config.PREFIX}-{instance_id}-{svc_name}-{i}'
 
         labels[f'traefik.tcp.routers.{router_name}.rule'] = f'HostSNI(`{host}`)'
         labels[f'traefik.tcp.routers.{router_name}.entrypoints'] = config.TRAEFIK_TCP_ENTRYPOINT
@@ -171,12 +201,53 @@ def tcplog_proxy(
         else:
             # deprecated in Traefik 3, for setups without the serversTransport file
             labels[f'traefik.tcp.services.{router_name}.loadbalancer.proxyProtocol.version'] = '2'
-        routes.append({'listen': listen, 'target': f'{target_host}:{expose.container_port}', 'host': host})
+        routes.append({'listen': listen, 'target': target, 'host': host})
 
-    if routes:
+    if labels:
         labels['traefik.enable'] = 'true'
         labels['traefik.docker.network'] = routing_network
     return labels, routes
+
+
+def plain_tcp_listen_ports(routes: list[dict]) -> dict[str, int]:
+    """Public host -> proxy listen port, for the plain tcp routes of `tcplog_proxy`."""
+    return {route['host']: route['listen'] for route in routes if route.get('proxyProtocol') is False}
+
+
+def encode_published(listen_ports: dict[str, int]) -> str:
+    return SEPARATOR.join(f'{host}={port}' for host, port in listen_ports.items())
+
+
+def published_ports(details: list[dict]) -> dict[str, int]:
+    """Public host -> the host port Docker published it on, from containers' inspect data.
+
+    Reads the tcplog proxies' TCP_PUBLISHED label and their port bindings. A
+    route that isn't bound (yet) is left out.
+    """
+    result: dict[str, int] = {}
+    for detail in details:
+        raw = (detail.get('Config', {}).get('Labels') or {}).get(ContainerLabels.TCP_PUBLISHED, '')
+        if not raw:
+            continue
+        bindings = (detail.get('NetworkSettings') or {}).get('Ports') or {}
+        for item in raw.split(SEPARATOR):
+            host, _, listen = item.rpartition('=')
+            bound = bindings.get(f'{listen}/tcp') or []
+            if host and bound and str(bound[0].get('HostPort', '')).isdigit():
+                result[host] = int(bound[0]['HostPort'])
+    return result
+
+
+def apply_published_ports(
+    endpoints: list[protocol.RCTFInstanceDetails.Endpoint], ports: dict[str, int]
+) -> list[protocol.RCTFInstanceDetails.Endpoint]:
+    """Plain tcp endpoints with their published host port filled in."""
+    return [
+        endpoint.model_copy(update={'port': ports[endpoint.host]})
+        if endpoint.kind == protocol.ExposeKind.TCP and endpoint.host in ports
+        else endpoint
+        for endpoint in endpoints
+    ]
 
 
 def extract_exposes(labels: dict[str, str]) -> list[tuple[int, protocol.RCTFInstanceDetails.Endpoint]]:
@@ -205,7 +276,7 @@ def extract_exposes(labels: dict[str, str]) -> list[tuple[int, protocol.RCTFInst
                 protocol.RCTFInstanceDetails.Endpoint(
                     kind=kind_mapped,
                     host=host,
-                    port=KIND_TO_PORT[kind_mapped],
+                    port=endpoint_port(kind_mapped),
                 ),
             )
         )

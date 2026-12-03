@@ -3,7 +3,16 @@ import pytest
 
 from instancer.core.config import config
 from instancer.core.instancer.const import ContainerLabels
-from instancer.core.instancer.traefik import expose_ports, extract_exposes, tcplog_proxy
+from instancer.core.instancer.traefik import (
+    UNPUBLISHED_PORT,
+    apply_published_ports,
+    encode_published,
+    expose_ports,
+    extract_exposes,
+    plain_tcp_listen_ports,
+    published_ports,
+    tcplog_proxy,
+)
 from instancer.protocol import types as protocol
 
 
@@ -70,3 +79,78 @@ def test_tcp_only_container_is_left_out_of_traefik() -> None:
 def test_no_tcp_exposes_means_no_proxy() -> None:
     exposes = {'app': make_exposes()['app'][1:]}
     assert tcplog_proxy('app', exposes, 'abc123', 'net', 'target') == ({}, [])
+
+
+@pytest.fixture
+def plain_tcp(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(config, 'TCP_PORT_RANGE', '20000-20999')
+
+
+@pytest.mark.usefixtures('plain_tcp')
+def test_plain_tcp_stays_tcp_with_no_traefik_route() -> None:
+    labels: dict[str, str] = {}
+    _, endpoints = expose_ports(
+        labels, 'app', make_exposes(), 'abc123', 'ti-abc123-routing-0', [0, 1], tcp_via_proxy=True
+    )
+
+    # only the HTTP expose is routed by Traefik
+    assert not tcp_labels(labels)
+    assert labels['traefik.enable'] == 'true'
+    assert [(endpoint.kind, endpoint.port) for endpoint in endpoints] == [
+        (protocol.ExposeKind.TCP, UNPUBLISHED_PORT),
+        (protocol.ExposeKind.HTTP, 80),
+    ]
+    assert [endpoint for _, endpoint in extract_exposes(labels)] == endpoints
+
+
+@pytest.mark.usefixtures('plain_tcp')
+def test_plain_tcp_route_skips_the_proxy_header_and_traefik() -> None:
+    exposes = {'app': make_exposes()['app'][:1]}
+    proxy_labels, routes = tcplog_proxy('app', exposes, 'abc123', 'ti-abc123-routing-0', 'ti-chall-app-abc123')
+
+    host = 'shell-abc123.instances.example.com'
+    assert proxy_labels == {}
+    assert routes == [{'listen': 10000, 'target': 'ti-chall-app-abc123:1337', 'host': host, 'proxyProtocol': False}]
+    assert plain_tcp_listen_ports(routes) == {host: 10000}
+    assert encode_published(plain_tcp_listen_ports(routes)) == f'{host}=10000'
+
+
+@pytest.mark.usefixtures('plain_tcp')
+def test_plain_and_ssl_tcp_share_one_proxy() -> None:
+    def expose(kind: protocol.ExposeKind, prefix: str) -> protocol.InstancerExpose:
+        return protocol.InstancerExpose.model_validate(
+            {'kind': kind, 'hostPrefix': prefix, 'containerName': 'app', 'containerPort': 1337}
+        )
+
+    exposes = {'app': [expose(protocol.ExposeKind.TCP, 'raw'), expose(protocol.ExposeKind.TCP_SSL, 'tls')]}
+    proxy_labels, routes = tcplog_proxy('app', exposes, 'abc123', 'net', 'target')
+
+    assert [route.get('proxyProtocol', True) for route in routes] == [False, True]
+    assert [route['listen'] for route in routes] == [10000, 10001]
+    # Traefik routes only the tcp-ssl one
+    assert proxy_labels['traefik.tcp.routers.ti-abc123-app-1.rule'] == 'HostSNI(`tls-abc123.instances.example.com`)'
+    assert not any('ti-abc123-app-0' in key for key in proxy_labels)
+
+
+def test_published_ports_are_read_from_the_proxy() -> None:
+    host = 'shell-abc123.instances.example.com'
+    proxy = {
+        'Config': {'Labels': {ContainerLabels.TCP_PUBLISHED: f'{host}=10000;other-abc123.example.com=10001'}},
+        'NetworkSettings': {'Ports': {'10000/tcp': [{'HostIp': '0.0.0.0', 'HostPort': '20042'}], '10001/tcp': None}},
+    }
+    challenge = {'Config': {'Labels': {}}, 'NetworkSettings': {'Ports': {}}}
+
+    # the unbound route is left out
+    assert published_ports([challenge, proxy]) == {host: 20042}
+
+    endpoints = [
+        protocol.RCTFInstanceDetails.Endpoint(kind=protocol.ExposeKind.TCP, host=host, port=UNPUBLISHED_PORT),
+        protocol.RCTFInstanceDetails.Endpoint(kind=protocol.ExposeKind.HTTP, host=host, port=80),
+    ]
+    assert [endpoint.port for endpoint in apply_published_ports(endpoints, {host: 20042})] == [20042, 80]
+
+
+def test_without_a_port_range_tcp_is_served_as_tcp_ssl() -> None:
+    assert not config.plain_tcp_enabled
+    _, routes = tcplog_proxy('app', make_exposes(), 'abc123', 'net', 'target')
+    assert [route.get('proxyProtocol', True) for route in routes] == [True]

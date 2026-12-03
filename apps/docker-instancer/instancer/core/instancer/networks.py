@@ -116,3 +116,14 @@ async def create_routing_network(
     )
 
     return network_name
+
+
+async def create_public_network(docker: Docker, instance_id: str, i: int, labels: dict[str, str]) -> str:
+    """A non-internal network for a tcplog proxy that publishes plain tcp ports.
+
+    Docker can't publish ports from a container that is only on internal
+    networks. Only the proxy joins this one; the challenge stays internal.
+    """
+    network_name = f'{config.PREFIX}-{instance_id}-public-{i}'
+    await _create_network(docker, network_name, 'bridge', labels, internal=False)
+    return network_name

@@ -8,7 +8,8 @@ from aiodocker.containers import DockerContainer
 from instancer.core.config import config
 from instancer.core.instancer.const import ContainerLabels, get_search_filters
 from instancer.core.instancer.interpolation import interpolate_environment
-from instancer.core.instancer.traefik import expose_ports, tcplog_proxy
+from instancer.core.instancer.networks import create_public_network
+from instancer.core.instancer.traefik import encode_published, expose_ports, plain_tcp_listen_ports, tcplog_proxy
 from instancer.core.instancer.volumes import parse_volume_mounts
 from instancer.protocol import types as protocol
 from instancer.util.logger import logger
@@ -123,26 +124,49 @@ async def create_container(  # noqa: PLR0913
     )
 
 
-async def create_tcplog_container(
+async def create_tcplog_container(  # noqa: PLR0913
     docker: Docker,
     challenge_integration_id: str,
     exposes: dict[str, list[protocol.InstancerExpose]],
     common_labels: dict[str, str],
     svc_name: str,
+    svc_index: int,
     routing_network: str,
+    networks_created: list[str],
 ) -> DockerContainer | None:
-    """The logging proxy Traefik routes a container's tcp-ssl exposes through.
+    """The logging proxy in front of a container's tcp and tcp-ssl exposes.
 
-    It lives only on the container's routing network, so it can reach nothing
-    but that container, and it carries the instance's labels, so stopping or
-    pruning the instance removes it with the rest. None when the container has
-    no tcp-ssl exposes.
+    Traefik routes tcp-ssl exposes through it. Plain tcp exposes are published
+    from it on a free host port in TCP_PORT_RANGE, which needs a non-internal
+    network: it gets its own, appended to `networks_created` so a failed start
+    cleans it up. Otherwise it lives only on the container's routing network,
+    so it can reach nothing but that container. It carries the instance's
+    labels, so stopping or pruning the instance removes it with the rest.
+    None when the container has no tcp or tcp-ssl exposes.
     """
     instance_id = common_labels[ContainerLabels.INSTANCE_ID]
     target = container_name(challenge_integration_id, svc_name, instance_id)
     traefik_labels, routes = tcplog_proxy(svc_name, exposes, instance_id, routing_network, target)
     if not routes:
         return None
+
+    labels = {**common_labels, **traefik_labels, ContainerLabels.TCPLOG: 'true'}
+    endpoints_config: dict[str, dict] = {routing_network: {}}
+    network_mode = routing_network
+    exposed_ports: dict[str, dict] = {}
+    port_bindings: dict[str, list[dict]] = {}
+
+    listen_ports = plain_tcp_listen_ports(routes)
+    if listen_ports:
+        public_network = await create_public_network(docker, instance_id, svc_index, common_labels)
+        networks_created.append(public_network)
+        endpoints_config = {public_network: {}, routing_network: {}}
+        network_mode = public_network
+        labels[ContainerLabels.TCP_PUBLISHED] = encode_published(listen_ports)
+        for listen in listen_ports.values():
+            exposed_ports[f'{listen}/tcp'] = {}
+            # Docker picks a free port in the range
+            port_bindings[f'{listen}/tcp'] = [{'HostPort': config.TCP_PORT_RANGE.strip()}]
 
     name = f'{target}-tcplog'
     logger.info(f'Spinning up tcplog proxy {name=}')
@@ -154,10 +178,12 @@ async def create_tcplog_container(
                 f'TCPLOG_MAX_BYTES={config.TCPLOG_MAX_BYTES}',
                 f'TCPLOG_FLUSH_SECONDS={config.TCPLOG_FLUSH_SECONDS}',
             ],
-            'Labels': {**common_labels, **traefik_labels, ContainerLabels.TCPLOG: 'true'},
-            'NetworkingConfig': {'EndpointsConfig': {routing_network: {}}},
+            'Labels': labels,
+            'ExposedPorts': exposed_ports or None,
+            'NetworkingConfig': {'EndpointsConfig': endpoints_config},
             'HostConfig': {
-                'NetworkMode': routing_network,
+                'NetworkMode': network_mode,
+                'PortBindings': port_bindings or None,
                 'ReadonlyRootfs': True,
                 'CapDrop': ['ALL'],
                 'SecurityOpt': ['no-new-privileges'],
