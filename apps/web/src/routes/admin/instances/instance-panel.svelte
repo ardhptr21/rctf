@@ -23,6 +23,7 @@
     statusClassTone,
     statusTone,
   } from './instances-model'
+  import RequestBody from './request-body.svelte'
   import SessionsSection from './sessions-section.svelte'
 
   type Props = {
@@ -324,7 +325,16 @@
                         }}>{request.clientIp}</button
                       >
                     </td>
-                    <td>{request.method}</td>
+                    <td>
+                      {request.method}
+                      {#if request.bodyBytes !== null}
+                        <body-tag
+                          title="The request's body was recorded ({formatBytes(
+                            request.bodyBytes
+                          )}). Open the request to see it.">body</body-tag
+                        >
+                      {/if}
+                    </td>
                     <td class="path"><code>{request.path}</code></td>
                     <td>
                       <status-code data-tone={statusClassTone(request.status)}
@@ -346,6 +356,9 @@
                             </dd>
                           {/each}
                         </dl>
+                        {#if request.bodyBytes !== null && instanceId}
+                          <RequestBody {instanceId} requestId={request.id} />
+                        {/if}
                       </td>
                     </tr>
                   {/if}
@@ -662,6 +675,19 @@
       white-space: normal;
       background: var(--background-l2);
       border-block-start: none;
+
+      > :global(request-body) {
+        margin-block-start: var(--space-xs);
+      }
+    }
+
+    body-tag {
+      margin-inline-start: var(--space-3xs);
+      padding: 0 0.3rem;
+      color: var(--foreground-sky-l1);
+      font-size: var(--step--2);
+      background: color-mix(in srgb, var(--foreground-sky-l1) 14%, transparent);
+      border-radius: var(--radius-sm);
     }
 
     dl {

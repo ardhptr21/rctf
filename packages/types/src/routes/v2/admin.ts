@@ -45,6 +45,7 @@ import {
   GoodAdminSubmissionsExport,
   BadUnknownInstance,
   GoodAdminInstance,
+  GoodAdminInstanceRequestBody,
   GoodAdminInstanceRequests,
   GoodAdminInstanceSessions,
   GoodAdminInstances,
@@ -421,6 +422,23 @@ export const GetAdminInstanceRequestsRouteV2 = defineRoute({
     ).check(z.describe('Only paths containing this text.')),
   }),
   goodResponses: [GoodAdminInstanceRequests],
+  badResponses: [BadBody, BadUnknownInstance, BadPerms, BadToken],
+  authRequired: true,
+  permissions: Permissions.usersWrite | Permissions.challsRead,
+})
+
+// The body of one request to an HTTP expose, as the logging proxy recorded it.
+export const GetAdminInstanceRequestBodyRouteV2 = defineRoute({
+  path: '/v2/admin/instances/:id/requests/:requestId/body',
+  method: 'GET',
+  params: z.object({
+    id: z.string().check(z.describe('Instance history entry ID.')),
+    requestId: z
+      .string()
+      .check(z.regex(/^\d{1,19}$/))
+      .check(z.describe('Request ID, from the requests list.')),
+  }),
+  goodResponses: [GoodAdminInstanceRequestBody],
   badResponses: [BadBody, BadUnknownInstance, BadPerms, BadToken],
   authRequired: true,
   permissions: Permissions.usersWrite | Permissions.challsRead,

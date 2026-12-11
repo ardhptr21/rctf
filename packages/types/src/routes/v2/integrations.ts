@@ -19,6 +19,7 @@ import {
   GoodAdminBotJobSubmitted,
   GoodClientConfigV2,
   GoodInstancerActionResult,
+  GoodInstanceRequestBodiesIngest,
   GoodInstanceRequestsIngest,
   GoodInstanceSessionsIngest,
   GoodInstanceStatus,
@@ -265,6 +266,27 @@ export const IngestInstanceSessionsRouteV2 = defineRoute({
       ),
   }),
   goodResponses: [GoodInstanceSessionsIngest],
+  badResponses: [BadToken],
+  authRequired: false,
+  serviceAuth: 'instanceRequestLogs',
+})
+
+// Request bodies the docker instancer's logging proxy recorded on HTTP
+// exposes; the admin requests list matches each to its request.
+export const IngestInstanceRequestBodiesRouteV2 = defineRoute({
+  path: '/v2/integrations/instance-request-bodies',
+  method: 'POST',
+  body: z.object({
+    entries: z
+      .array(z.record(z.string(), z.unknown()))
+      .check(z.maxLength(500))
+      .check(
+        z.describe(
+          "Request body records (`kind: 'http-request'`) from the instancer's logging proxy, at most 500."
+        )
+      ),
+  }),
+  goodResponses: [GoodInstanceRequestBodiesIngest],
   badResponses: [BadToken],
   authRequired: false,
   serviceAuth: 'instanceRequestLogs',

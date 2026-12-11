@@ -75,6 +75,8 @@ export const queryKeys = {
     id: string,
     params: AdminInstanceRequestsQueryParams
   ) => ['admin', 'instances', id, 'requests', params] as const,
+  adminInstanceRequestBody: (id: string, requestId: string) =>
+    ['admin', 'instances', id, 'request-body', requestId] as const,
   adminInstanceSessions: (
     id: string,
     params: AdminInstanceSessionsQueryParams

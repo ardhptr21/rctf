@@ -1,6 +1,7 @@
 import {
   FilterAdminInstancesRouteV2,
   GetAdminInstanceRequestsRouteV2,
+  GetAdminInstanceRequestBodyRouteV2,
   GetAdminInstanceRouteV2,
   GetAdminInstanceSessionsRouteV2,
   FilterAdminSubmissionsRouteV2,
@@ -22,6 +23,7 @@ import {
   GoodAdminExternalAuthClients,
   GoodAdminIntegrityCase,
   GoodAdminInstance,
+  GoodAdminInstanceRequestBody,
   GoodAdminInstanceRequests,
   GoodAdminInstanceSessions,
   GoodAdminInstances,
@@ -251,6 +253,26 @@ export function useAdminInstanceRequestsInfinite(
       placeholderData: keepPreviousData,
     }
   })
+}
+
+// The body the logging proxy recorded for one request, or null.
+export function useAdminInstanceRequestBody(
+  id: () => string,
+  requestId: () => string
+) {
+  return createQuery(() => ({
+    queryKey: queryKeys.adminInstanceRequestBody(id(), requestId()),
+    queryFn: async () =>
+      unwrapData(
+        await apiRequest(GetAdminInstanceRequestBodyRouteV2, {
+          id: id(),
+          requestId: requestId(),
+        }),
+        GoodAdminInstanceRequestBody
+      ),
+    // a recorded body never changes
+    staleTime: Number.POSITIVE_INFINITY,
+  }))
 }
 
 // each connection carries up to 32 KB of transcript

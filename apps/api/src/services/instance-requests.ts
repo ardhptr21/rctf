@@ -5,6 +5,7 @@ import {
   type DatabaseClient,
 } from '@rctf/db'
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
+import { matchedBodyBytes } from './instance-request-bodies'
 
 const MAX_PATH = 2048
 const MAX_USER_AGENT = 512
@@ -255,6 +256,7 @@ export const getInstanceRequests = async (
         bytes: instanceRequests.bytes,
         durationMs: instanceRequests.durationMs,
         userAgent: instanceRequests.userAgent,
+        bodyBytes: matchedBodyBytes(),
       })
       .from(instanceRequests)
       .where(where)

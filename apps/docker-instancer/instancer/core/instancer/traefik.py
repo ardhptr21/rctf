@@ -17,6 +17,8 @@ KIND_TO_PORT = {
 UNPUBLISHED_PORT = 0
 # exposes the tcplog proxy carries, when there is one
 PROXIED_KINDS = frozenset({protocol.ExposeKind.TCP, protocol.ExposeKind.TCP_SSL})
+# exposes it carries in HTTP mode, logging request bodies (HTTPLOG_ENABLED)
+HTTP_KINDS = frozenset({protocol.ExposeKind.HTTP, protocol.ExposeKind.HTTPS})
 
 
 def coerce_tcp_exposes(exposes: list[protocol.InstancerExpose]) -> None:
@@ -68,12 +70,14 @@ def expose_ports(  # noqa: PLR0913
     global_indices: list[int],
     *,
     tcp_via_proxy: bool = False,
+    http_via_proxy: bool = False,
 ) -> tuple[list[str], list[protocol.RCTFInstanceDetails.Endpoint]]:
     """Traefik labels for a container's exposes, and the endpoints players get.
 
     With `tcp_via_proxy`, tcp-ssl exposes get no Traefik labels here: Traefik
-    routes them to the container's tcplog proxy instead (`tcplog_proxy`). The
-    endpoints and the exposed-* labels are the same either way. Plain tcp
+    routes them to the container's tcplog proxy instead (`tcplog_proxy`); so do
+    http and https exposes with `http_via_proxy`. The endpoints and the
+    exposed-* labels are the same either way. Plain tcp
     exposes never get Traefik labels: the proxy publishes a host port for them,
     and their endpoints carry UNPUBLISHED_PORT until `apply_published_ports`.
     """
@@ -91,7 +95,9 @@ def expose_ports(  # noqa: PLR0913
 
     # with nothing for Traefik to route here, leave the container out of
     # Traefik altogether, or it would get a default HTTP router
-    routed_elsewhere = PROXIED_KINDS if tcp_via_proxy else {protocol.ExposeKind.TCP}
+    routed_elsewhere = set(PROXIED_KINDS if tcp_via_proxy else {protocol.ExposeKind.TCP})
+    if http_via_proxy:
+        routed_elsewhere |= HTTP_KINDS
     if any(expose.kind not in routed_elsewhere for expose in to_expose):
         labels['traefik.enable'] = 'true'
         labels['traefik.docker.network'] = routing_network
@@ -124,44 +130,62 @@ def expose_ports(  # noqa: PLR0913
                 labels[f'traefik.tcp.routers.{router_name}.tls'] = 'true'
                 labels[f'traefik.tcp.services.{router_name}.loadbalancer.server.port'] = str(expose.container_port)
 
-            case protocol.ExposeKind.HTTP:
-                labels[f'traefik.http.routers.{router_name}.rule'] = f'Host(`{host}`)'
-                labels[f'traefik.http.routers.{router_name}.entrypoints'] = config.TRAEFIK_HTTP_ENTRYPOINT
-                labels[f'traefik.http.routers.{router_name}.service'] = router_name
-                labels[f'traefik.http.services.{router_name}.loadbalancer.server.port'] = str(expose.container_port)
+            case protocol.ExposeKind.HTTP | protocol.ExposeKind.HTTPS if http_via_proxy:
+                pass
 
-            case protocol.ExposeKind.HTTPS:
-                labels[f'traefik.http.routers.{router_name}.rule'] = f'Host(`{host}`)'
-                labels[f'traefik.http.routers.{router_name}.entrypoints'] = config.TRAEFIK_HTTPS_ENTRYPOINT
-                labels[f'traefik.http.routers.{router_name}.tls'] = 'true'
-                labels[f'traefik.http.routers.{router_name}.service'] = router_name
-                labels[f'traefik.http.services.{router_name}.loadbalancer.server.port'] = str(expose.container_port)
-
-                has_http_expose = any(
-                    any(exp.kind == protocol.ExposeKind.HTTP and exp.host_prefix == expose.host_prefix for exp in k)
-                    for k in exposes.values()
-                )
-                if not has_http_expose:
-                    redirect_router_name = f'{router_name}-redirect'
-                    labels[f'traefik.http.routers.{redirect_router_name}.rule'] = f'Host(`{host}`)'
-                    labels[f'traefik.http.routers.{redirect_router_name}.entrypoints'] = config.TRAEFIK_HTTP_ENTRYPOINT
-                    labels[f'traefik.http.routers.{redirect_router_name}.middlewares'] = (
-                        config.TRAEFIK_PERMANENT_REDIRECT_MIDDLEWARE_NAME
-                    )
+            case protocol.ExposeKind.HTTP | protocol.ExposeKind.HTTPS:
+                http_labels(labels, router_name, host, expose, exposes, expose.container_port)
 
     labels[ContainerLabels.EXPOSED_HOSTNAMES] = SEPARATOR.join(hosts)
     return hosts, exposed
 
 
+def http_labels(
+    labels: dict[str, str],
+    router_name: str,
+    host: str,
+    expose: protocol.InstancerExpose,
+    exposes: dict[str, list[protocol.InstancerExpose]],
+    port: int,
+) -> None:
+    """Traefik's router and service labels for an http or https expose, served from `port`."""
+    https = expose.kind == protocol.ExposeKind.HTTPS
+    labels[f'traefik.http.routers.{router_name}.rule'] = f'Host(`{host}`)'
+    labels[f'traefik.http.routers.{router_name}.entrypoints'] = (
+        config.TRAEFIK_HTTPS_ENTRYPOINT if https else config.TRAEFIK_HTTP_ENTRYPOINT
+    )
+    if https:
+        labels[f'traefik.http.routers.{router_name}.tls'] = 'true'
+    labels[f'traefik.http.routers.{router_name}.service'] = router_name
+    labels[f'traefik.http.services.{router_name}.loadbalancer.server.port'] = str(port)
+    if not https:
+        return
+
+    has_http_expose = any(
+        any(exp.kind == protocol.ExposeKind.HTTP and exp.host_prefix == expose.host_prefix for exp in k)
+        for k in exposes.values()
+    )
+    if not has_http_expose:
+        redirect_router_name = f'{router_name}-redirect'
+        labels[f'traefik.http.routers.{redirect_router_name}.rule'] = f'Host(`{host}`)'
+        labels[f'traefik.http.routers.{redirect_router_name}.entrypoints'] = config.TRAEFIK_HTTP_ENTRYPOINT
+        labels[f'traefik.http.routers.{redirect_router_name}.middlewares'] = (
+            config.TRAEFIK_PERMANENT_REDIRECT_MIDDLEWARE_NAME
+        )
+
+
 TCPLOG_FIRST_PORT = 10000
 
 
-def tcplog_proxy(
+def tcplog_proxy(  # noqa: PLR0913
     svc_name: str,
     exposes: dict[str, list[protocol.InstancerExpose]],
     instance_id: str,
     routing_network: str,
     target_host: str,
+    *,
+    tcp_via_proxy: bool = True,
+    http_via_proxy: bool = False,
 ) -> tuple[dict[str, str], list[dict]]:
     """Traefik labels and routes for the tcplog proxy in front of a container.
 
@@ -173,7 +197,10 @@ def tcplog_proxy(
     Plain tcp exposes get a route too, with `proxyProtocol: false` since players
     connect straight to it, and no Traefik labels: the caller publishes their
     listen ports on the host (`plain_tcp_listen_ports`).
-    Returns no routes when the container has no tcp or tcp-ssl exposes.
+
+    With `http_via_proxy`, http and https exposes get an HTTP-mode route: Traefik's
+    HTTP router sends them to the proxy, which logs request bodies on the way.
+    Returns no routes when the container has nothing for the proxy to carry.
     """
     labels: dict[str, str] = {}
     routes: list[dict] = []
@@ -182,12 +209,20 @@ def tcplog_proxy(
         listen = TCPLOG_FIRST_PORT + i
         target = f'{target_host}:{expose.container_port}'
 
+        router_name = f'{config.PREFIX}-{instance_id}-{svc_name}-{i}'
+
+        if expose.kind in HTTP_KINDS:
+            if http_via_proxy:
+                http_labels(labels, router_name, host, expose, exposes, listen)
+                routes.append({'listen': listen, 'target': target, 'host': host, 'mode': 'http'})
+            continue
+        if not tcp_via_proxy:
+            continue
         if expose.kind == protocol.ExposeKind.TCP and config.plain_tcp_enabled:
             routes.append({'listen': listen, 'target': target, 'host': host, 'proxyProtocol': False})
             continue
         if expose.kind not in PROXIED_KINDS:
             continue
-        router_name = f'{config.PREFIX}-{instance_id}-{svc_name}-{i}'
 
         labels[f'traefik.tcp.routers.{router_name}.rule'] = f'HostSNI(`{host}`)'
         labels[f'traefik.tcp.routers.{router_name}.entrypoints'] = config.TRAEFIK_TCP_ENTRYPOINT

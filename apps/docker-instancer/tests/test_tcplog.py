@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import contextlib
 import json
 import socket
 import struct
@@ -208,3 +209,120 @@ def test_parse_proxy_v1_and_routes() -> None:
         '[{"listen": 10000, "target": "svc:1337", "host": "a.example.com", "proxyProtocol": false}]'
     )
     assert plain[0].proxy_protocol is False
+
+
+def body_of(entry: dict) -> bytes:
+    return base64.b64decode(entry['body'])
+
+
+def test_http_recorder_logs_bodies_of_keep_alive_requests(lines: list[dict]) -> None:
+    recorder = tcplog.HttpRecorder('web.example.com', '172.18.0.2', max_body=1024)
+    stream = (
+        b'GET / HTTP/1.1\r\nHost: web\r\nX-Real-Ip: 203.0.113.7\r\n\r\n'
+        b'POST /login?next=/ HTTP/1.1\r\nHost: web\r\nX-Real-Ip: 203.0.113.7\r\n'
+        b'Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 19\r\n\r\n'
+        b'user=a&pass=hunter2'
+        b'POST /api HTTP/1.1\r\nHost: web\r\nTransfer-Encoding: chunked\r\n\r\n'
+        b'4\r\n{"a"\r\n3;ext=1\r\n:1}\r\n0\r\nTrailer: x\r\n\r\n'
+    )
+    # arrives in awkward pieces, as it can over TCP
+    for i in range(0, len(stream), 7):
+        recorder.feed(stream[i : i + 7])
+
+    assert [(entry['method'], entry['path']) for entry in lines] == [('POST', '/login?next=/'), ('POST', '/api')]
+    login, api = lines
+    assert login['kind'] == 'http-request'
+    assert login['host'] == 'web.example.com'
+    assert login['clientIp'] == '203.0.113.7'
+    assert login['contentType'] == 'application/x-www-form-urlencoded'
+    assert body_of(login) == b'user=a&pass=hunter2'
+    assert login['bodyBytes'] == 19
+    assert login['truncated'] is False
+    # no X-Real-Ip: the connection's peer
+    assert api['clientIp'] == '172.18.0.2'
+    assert body_of(api) == b'{"a":1}'
+    assert api['bodyBytes'] == 7
+
+
+def test_http_recorder_caps_the_body(lines: list[dict]) -> None:
+    recorder = tcplog.HttpRecorder('web', '10.0.0.1', max_body=4)
+    recorder.feed(b'PUT /f HTTP/1.1\r\nContent-Length: 10\r\n\r\n0123456789')
+    assert body_of(lines[0]) == b'0123'
+    assert lines[0]['bodyBytes'] == 10
+    assert lines[0]['truncated'] is True
+
+
+def test_http_recorder_logs_a_body_cut_short(lines: list[dict]) -> None:
+    recorder = tcplog.HttpRecorder('web', '10.0.0.1', max_body=1024)
+    recorder.feed(b'POST / HTTP/1.1\r\nContent-Length: 10\r\n\r\nabc')
+    assert lines == []
+    recorder.close()
+    assert body_of(lines[0]) == b'abc'
+    assert lines[0]['truncated'] is True
+
+
+def test_http_recorder_stops_at_an_upgrade_or_garbage(lines: list[dict]) -> None:
+    upgrade = tcplog.HttpRecorder('web', '10.0.0.1', max_body=1024)
+    upgrade.feed(b'GET /ws HTTP/1.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n')
+    upgrade.feed(b'POST / HTTP/1.1\r\nContent-Length: 1\r\n\r\nx')
+    garbage = tcplog.HttpRecorder('web', '10.0.0.1', max_body=1024)
+    garbage.feed(b'\x16\x03\x01 not http\r\n\r\nPOST / HTTP/1.1\r\nContent-Length: 1\r\n\r\nx')
+    assert lines == []
+    assert upgrade.state == garbage.state == 'done'
+
+
+async def start_http_echo() -> tuple[asyncio.Server, int]:
+    """Answers each request with its body, keeping the connection open."""
+
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        while head := await reader.readuntil(b'\r\n\r\n'):
+            length = 0
+            for line in head.split(b'\r\n'):
+                if line.lower().startswith(b'content-length:'):
+                    length = int(line.split(b':')[1])
+            body = await reader.readexactly(length)
+            writer.write(b'HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s' % (len(body), body))
+            await writer.drain()
+
+    async def handler(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        with contextlib.suppress(asyncio.IncompleteReadError, ConnectionError):
+            await serve(reader, writer)
+        writer.close()
+
+    server = await asyncio.start_server(handler, '127.0.0.1', 0)
+    return server, server.sockets[0].getsockname()[1]
+
+
+def test_http_route_forwards_unchanged_and_logs_bodies(lines: list[dict]) -> None:
+    async def run() -> list[bytes]:
+        echo, echo_port = await start_http_echo()
+        proxy = tcplog.Proxy(max_bytes=16384, flush_seconds=60, max_body_bytes=1024)
+        route = tcplog.parse_routes(
+            json.dumps([{'listen': 0, 'target': f'127.0.0.1:{echo_port}', 'host': 'web.example.com', 'mode': 'http'}])
+        )[0]
+
+        async def handler(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
+            await proxy.handle(route, r, w)
+
+        server = await asyncio.start_server(handler, '127.0.0.1', 0)
+        reader, writer = await asyncio.open_connection('127.0.0.1', server.sockets[0].getsockname()[1])
+        replies = []
+        for body in (b'first', b'second body'):
+            writer.write(
+                b'POST /echo HTTP/1.1\r\nHost: web\r\nX-Real-Ip: 198.51.100.4\r\nContent-Length: %d\r\n\r\n%s'
+                % (len(body), body)
+            )
+            await writer.drain()
+            await reader.readuntil(b'\r\n\r\n')
+            replies.append(await reader.readexactly(len(body)))
+        writer.close()
+        await wait_for_lines(lines, 2)
+        server.close()
+        echo.close()
+        return replies
+
+    assert asyncio.run(run()) == [b'first', b'second body']
+    assert [body_of(entry) for entry in lines] == [b'first', b'second body']
+    assert {entry['clientIp'] for entry in lines} == {'198.51.100.4'}
+    # nothing else is printed for HTTP routes
+    assert {entry['kind'] for entry in lines} == {'http-request'}

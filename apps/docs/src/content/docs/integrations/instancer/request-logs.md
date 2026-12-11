@@ -10,7 +10,7 @@ rCTF can record every HTTP request that reaches a team's instance, and show the 
 2. **[Vector](https://vector.dev)** reads Traefik's logs and sends them to rCTF in batches, with a shared token.
 3. **rCTF** matches each request to the instance it reached, by hostname and time, and stores it.
 
-The Docker instancer also records [TCP connections](#tcp-connections) to `tcp-ssl` endpoints (and to plain `tcp` ones, when [set up](/integrations/instancer/docker/#plain-tcp-endpoints)), with the start of what was sent each way. The Kubernetes instancer records HTTP requests only.
+The Docker instancer can also record the [bodies of HTTP requests](#request-bodies), such as form posts and JSON payloads, and records [TCP connections](#tcp-connections) to `tcp-ssl` endpoints (and to plain `tcp` ones, when [set up](/integrations/instancer/docker/#plain-tcp-endpoints)), with the start of what was sent each way. The Kubernetes instancer records HTTP requests only.
 
 ## rCTF
 
@@ -89,6 +89,31 @@ Without that transport, Traefik can't route to the proxies and TCP endpoints sto
 
 The transcript is whatever players send, flags and exploits included. Like the rest of the admin panel, only admins can see it.
 
+## Request bodies
+
+Traefik's access log has no request bodies, so the Docker instancer can put the same tcplog proxy in front of each `http` and `https` endpoint too, in an HTTP mode:
+
+```
+player --HTTP(S)--> Traefik --HTTP--> tcplog --HTTP--> challenge
+```
+
+- **Traefik still handles TLS and routing**, and the proxy passes every byte on unchanged, both ways. Responses are never read or changed, so WebSockets and streaming keep working.
+- **For each request with a body**, the proxy records the method, path, `Content-Type`, the body's size and its **first 16 KB**, with the player's IP from Traefik's `X-Real-Ip` header. Chunked bodies are decoded. It prints this as one JSON line, which Vector sends to rCTF. Requests without a body aren't recorded, since the access log already has them.
+- **In Admin → Instances**, a request with a recorded body is tagged `body`. Open it to see the body as text or hex.
+
+rCTF pairs each body with its request when you look: same instance, method and client IP, close in time, preferring the same path. Two identical requests from one IP at the same moment can show each other's body.
+
+It is on by default once the tcplog image is built (see [TCP connections](#tcp-connections)), and uses one tcplog container per instance, shared with the TCP endpoints. These instancer settings change it:
+
+| Setting | Default | Description |
+| --- | --- | --- |
+| `HTTPLOG_ENABLED` | `true` | `false` routes HTTP endpoints straight to the challenge, without recording bodies |
+| `HTTPLOG_MAX_BODY_BYTES` | `16384` | Bytes kept of each body. rCTF keeps at most 64 KB |
+
+Bodies hold whatever players send, passwords and flags included. Like the rest of the admin panel, only admins can see them. Each instance keeps as many bodies as requests, `maxRequestsPerInstance`.
+
+Vector sends the bodies to their own endpoint, so an older `conf/vector.yaml` needs the `http_body` transform and the `rctf_bodies` sink from the current one. Without them the bodies are read and dropped.
+
 ## Kubernetes instancer
 
 The Terraform module in `deploy/terraform/instancer` turns on Traefik's JSON access log. Given a token, it also installs Vector, one pod per node, to read the Traefik pods' logs. Set the two variables:
@@ -106,4 +131,4 @@ Open an HTTP instance from a challenge page, load it in a browser, and wait a fe
 
 - Check Vector's logs (`docker logs ti-vector`, or the Vector pods' logs). A `401` from rCTF means the tokens don't match. A `404` means rCTF has no `instanceRequestLogs.token`.
 - The ingest response says how many entries were stored, unmatched (a hostname of no recorded instance, such as an admin team's) or invalid.
-- For TCP, check that the instance has a `-tcplog` container (`docker ps | grep tcplog`). Without one, the image is missing or `TCPLOG_ENABLED` is off; the instancer's log says which. If connections show Traefik's IP instead of the player's, the PROXY header isn't arriving. If TCP endpoints don't answer at all, check Traefik's log for a missing `tcplog@file` serversTransport.
+- For TCP and request bodies, check that the instance has a `-tcplog` container (`docker ps | grep tcplog`). Without one, the image is missing, or `TCPLOG_ENABLED` and `HTTPLOG_ENABLED` are off; the instancer's log says which. If connections show Traefik's IP instead of the player's, the PROXY header isn't arriving. If TCP endpoints don't answer at all, check Traefik's log for a missing `tcplog@file` serversTransport.

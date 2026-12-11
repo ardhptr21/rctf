@@ -2,6 +2,7 @@ import {
   ExposeKind,
   InstanceHistoryStatus,
   type FilterAdminInstancesRouteV2,
+  type GetAdminInstanceRequestBodyRouteV2,
   type GetAdminInstanceRequestsRouteV2,
   type GetAdminInstanceRouteV2,
   type GetAdminInstanceSessionsRouteV2,
@@ -251,6 +252,25 @@ export type TranscriptMode = 'text' | 'hex'
 export function renderChunk(chunk: TranscriptChunk, mode: TranscriptMode) {
   const bytes = decodeChunk(chunk.data)
   return mode === 'hex' ? renderHex(bytes) : renderText(bytes)
+}
+
+export type RequestBody = NonNullable<
+  RouteResponseData<typeof GetAdminInstanceRequestBodyRouteV2>
+>
+
+// "19 B · application/json", plus how much was kept when not all of it was.
+export function bodySummary(body: RequestBody): string {
+  const kept = decodeChunk(body.data).length
+  const parts = [formatBytes(body.bytes)]
+  if (body.contentType) parts.push(body.contentType)
+  if (body.truncated) {
+    parts.push(
+      kept < body.bytes
+        ? `first ${formatBytes(kept)} kept`
+        : 'the connection ended before the body did'
+    )
+  }
+  return parts.join(' · ')
 }
 
 // "+1.20s", how long after the connection opened a chunk was sent.

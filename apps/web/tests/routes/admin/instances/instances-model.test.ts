@@ -1,6 +1,7 @@
 import { ExposeKind, InstanceHistoryStatus } from '@rctf/types'
 import { describe, expect, it } from 'bun:test'
 import {
+  bodySummary,
   formatBytes,
   formatDurationMs,
   formatLifetime,
@@ -105,6 +106,7 @@ describe('requestDetails', () => {
     bytes: 437,
     durationMs: 0,
     userAgent: 'curl/8.5.0',
+    bodyBytes: 19,
   }
   const byLabel = (details: ReturnType<typeof requestDetails>) =>
     Object.fromEntries(details.map(detail => [detail.label, detail.value]))
@@ -144,5 +146,31 @@ describe('requestDetails', () => {
       value: 'Not sent',
       code: false,
     })
+  })
+})
+
+describe('bodySummary', () => {
+  const data = btoa('user=a&pass=hunter2')
+  it('gives the size and the content type', () => {
+    expect(
+      bodySummary({
+        contentType: 'application/x-www-form-urlencoded',
+        bytes: 19,
+        truncated: false,
+        data,
+      })
+    ).toBe('19 B · application/x-www-form-urlencoded')
+  })
+
+  it('says how much of a long body was kept', () => {
+    expect(
+      bodySummary({ contentType: null, bytes: 40_000, truncated: true, data })
+    ).toBe('39.1 KB · first 19 B kept')
+  })
+
+  it('says when the connection ended early', () => {
+    expect(
+      bodySummary({ contentType: null, bytes: 19, truncated: true, data })
+    ).toBe('19 B · the connection ended before the body did')
   })
 })

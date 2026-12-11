@@ -26,6 +26,7 @@ from instancer.core.instancer.containers import (
 )
 from instancer.core.instancer.networks import cleanup_networks, create_networks, create_routing_network
 from instancer.core.instancer.traefik import (
+    HTTP_KINDS,
     PROXIED_KINDS,
     apply_published_ports,
     build_exposed_hostnames,
@@ -79,21 +80,26 @@ async def _tcplog_available(docker: Docker) -> bool:
         await docker.images.get(config.TCPLOG_IMAGE)
     except DockerError:
         logger.warning(
-            f'tcplog image {config.TCPLOG_IMAGE!r} not found; TCP connections are not logged. '
+            f'tcplog image {config.TCPLOG_IMAGE!r} not found; TCP connections and HTTP request bodies are not logged. '
             'Build it with `docker compose build`, or set TCPLOG_ENABLED=false.'
         )
         return False
     return True
 
 
-async def _tcp_routing(docker: Docker, form: protocol.RCTFCreateInstanceForm) -> tuple[bool, bool]:
-    """Whether tcp exposes go through the tcplog proxy, and whether any is plain tcp.
+async def _proxy_routing(docker: Docker, form: protocol.RCTFCreateInstanceForm) -> tuple[bool, bool, bool]:
+    """Whether tcp exposes go through the tcplog proxy, whether http exposes do,
+    and whether any expose is plain tcp.
 
     Call after `build_exposed_hostnames`, which leaves tcp exposes as tcp only
     when plain TCP is set up. Plain tcp is published by the proxy, so without
     the tcplog image the instance can't start.
     """
-    tcp_via_proxy = any(expose.kind in PROXIED_KINDS for expose in form.expose) and await _tcplog_available(docker)
+    has_tcp = any(expose.kind in PROXIED_KINDS for expose in form.expose)
+    has_http = config.HTTPLOG_ENABLED and any(expose.kind in HTTP_KINDS for expose in form.expose)
+    available = (has_tcp or has_http) and await _tcplog_available(docker)
+    tcp_via_proxy = has_tcp and available
+    http_via_proxy = has_http and available
     plain_tcp = any(expose.kind == protocol.ExposeKind.TCP for expose in form.expose)
     if plain_tcp and not tcp_via_proxy:
         logger.error(
@@ -101,7 +107,7 @@ async def _tcp_routing(docker: Docker, form: protocol.RCTFCreateInstanceForm) ->
             f'{form.challenge_integration_id=}'
         )
         raise HTTPException(status_code=500, detail='Plain TCP is not available on this instancer. Contact admins.')
-    return tcp_via_proxy, plain_tcp
+    return tcp_via_proxy, http_via_proxy, plain_tcp
 
 
 async def _show_containers(containers: list[DockerContainer]) -> list[dict]:
@@ -155,7 +161,7 @@ async def start_instance(form: protocol.RCTFCreateInstanceForm) -> protocol.RCTF
         volumes_created: dict[str, str] = {}
         indexed_endpoints: list[tuple[int, protocol.RCTFInstanceDetails.Endpoint]] = []
 
-        tcp_via_proxy, plain_tcp = await _tcp_routing(docker, form)
+        tcp_via_proxy, http_via_proxy, plain_tcp = await _proxy_routing(docker, form)
 
         try:
             networks_created = await create_networks(docker, form.config.networks, common_labels)
@@ -181,9 +187,10 @@ async def start_instance(form: protocol.RCTFCreateInstanceForm) -> protocol.RCTF
                     global_indices=expose_indices.get(svc_name, []),
                     env_context=env_context,
                     tcp_via_proxy=tcp_via_proxy,
+                    http_via_proxy=http_via_proxy,
                 )
                 created_containers.append(created)
-                if tcp_via_proxy and routing_network:
+                if (tcp_via_proxy or http_via_proxy) and routing_network:
                     proxy = await create_tcplog_container(
                         docker=docker,
                         challenge_integration_id=form.challenge_integration_id,
@@ -193,6 +200,8 @@ async def start_instance(form: protocol.RCTFCreateInstanceForm) -> protocol.RCTF
                         svc_index=i,
                         routing_network=routing_network,
                         networks_created=routing_networks_created,
+                        tcp_via_proxy=tcp_via_proxy,
+                        http_via_proxy=http_via_proxy,
                     )
                     if proxy is not None:
                         created_containers.append(proxy)

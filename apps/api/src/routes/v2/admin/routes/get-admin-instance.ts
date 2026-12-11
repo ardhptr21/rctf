@@ -1,9 +1,11 @@
 import {
+  GetAdminInstanceRequestBodyRouteV2,
   GetAdminInstanceRequestsRouteV2,
   GetAdminInstanceRouteV2,
   GetAdminInstanceSessionsRouteV2,
 } from '@rctf/types'
 import { getAdminInstance } from '../../../../services/instance-history'
+import { getInstanceRequestBody } from '../../../../services/instance-request-bodies'
 import {
   getInstanceRequests,
   getInstanceRequestSummary,
@@ -78,6 +80,22 @@ adminGroup.route(
         offset: query.offset,
         clientIp: query.clientIp,
       })
+    )
+  }
+)
+
+adminGroup.route(
+  GetAdminInstanceRequestBodyRouteV2,
+  async ({ ctx, res, params }) => {
+    if (!(await getAdminInstance(ctx.var.db, params.id))) {
+      return res.badUnknownInstance()
+    }
+    return res.goodAdminInstanceRequestBody(
+      await getInstanceRequestBody(
+        ctx.var.db,
+        params.id,
+        Number(params.requestId)
+      )
     )
   }
 )

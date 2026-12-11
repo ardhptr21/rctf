@@ -44,7 +44,7 @@ class Settings(BaseSettings):
 
     PRUNNER_INTERVAL_SECONDS: int = 3
 
-    # tcp-ssl exposes go through a small logging proxy (apps/docker-instancer/tcplog)
+    # tcp and tcp-ssl exposes go through a small logging proxy (apps/docker-instancer/tcplog)
     # that records each connection for rCTF's Admin -> Instances. If the image is
     # missing, instances are routed directly as if this were off.
     TCPLOG_ENABLED: bool = True
@@ -55,6 +55,11 @@ class Settings(BaseSettings):
     # Traefik TCP serversTransport that sends the proxy a PROXY v2 header
     # (conf/tcplog-transport.yml); empty uses Traefik's deprecated service label
     TCPLOG_SERVERS_TRANSPORT: str = 'tcplog@file'
+    # http and https exposes go through the same proxy too, which logs the first
+    # HTTPLOG_MAX_BODY_BYTES of each request body (Traefik's access log has the
+    # rest of the request). Needs TCPLOG_IMAGE; off when TCPLOG_ENABLED is off.
+    HTTPLOG_ENABLED: bool = True
+    HTTPLOG_MAX_BODY_BYTES: int = 16384
 
     # Plain TCP exposes ("tcp"), for challenge clients that can't speak TLS. Empty
     # serves them as tcp-ssl, as before. Set to a host port range such as

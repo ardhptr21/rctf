@@ -147,3 +147,39 @@ export const instanceSessions = pgTable(
     }).onDelete('cascade'),
   ]
 )
+
+// A request body the instancer's logging proxy saw on its way to an HTTP
+// expose. Traefik's access log, which fills instance_requests, has no bodies,
+// so each body is matched to its request when read: same instance, method,
+// path and client IP, at about the same time.
+export const instanceRequestBodies = pgTable(
+  'instance_request_bodies',
+  {
+    id: bigint({ mode: 'number' }).primaryKey().generatedAlwaysAsIdentity(),
+    instanceId: text('instance_id').notNull(),
+    // when the proxy received the request's head
+    at: timestamp({ withTimezone: true, mode: 'string' }).notNull(),
+    clientIp: text('client_ip').notNull(),
+    method: text().notNull(),
+    host: text().notNull(),
+    path: text().notNull(),
+    contentType: text('content_type'),
+    // the whole body's size; `body` keeps its first bytes, base64
+    bodyBytes: bigint('body_bytes', { mode: 'number' }).notNull(),
+    truncated: boolean().notNull(),
+    body: text().notNull(),
+  },
+  table => [
+    index('instance_request_bodies_match_index').on(
+      table.instanceId,
+      table.method,
+      table.clientIp,
+      table.at
+    ),
+    foreignKey({
+      columns: [table.instanceId],
+      foreignColumns: [instanceHistory.id],
+      name: 'instance_request_bodies_instance_id_fkey',
+    }).onDelete('cascade'),
+  ]
+)

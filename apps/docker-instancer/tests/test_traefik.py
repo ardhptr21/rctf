@@ -154,3 +154,75 @@ def test_without_a_port_range_tcp_is_served_as_tcp_ssl() -> None:
     assert not config.plain_tcp_enabled
     _, routes = tcplog_proxy('app', make_exposes(), 'abc123', 'net', 'target')
     assert [route.get('proxyProtocol', True) for route in routes] == [True]
+
+
+def http_exposes() -> dict[str, list[protocol.InstancerExpose]]:
+    def expose(kind: protocol.ExposeKind, prefix: str, port: int) -> protocol.InstancerExpose:
+        return protocol.InstancerExpose.model_validate(
+            {'kind': kind, 'hostPrefix': prefix, 'containerName': 'app', 'containerPort': port}
+        )
+
+    return {'app': [expose(protocol.ExposeKind.HTTPS, 'web', 8080), expose(protocol.ExposeKind.HTTP, 'plain', 80)]}
+
+
+def test_http_via_proxy_moves_http_labels_to_the_proxy() -> None:
+    exposes = http_exposes()
+    labels: dict[str, str] = {}
+    _, endpoints = expose_ports(
+        labels, 'app', exposes, 'abc123', 'ti-abc123-routing-0', [0, 1], tcp_via_proxy=True, http_via_proxy=True
+    )
+
+    # the container is left out of Traefik; players get the same endpoints
+    assert 'traefik.enable' not in labels
+    assert not [key for key in labels if key.startswith('traefik.http.')]
+    assert [endpoint.kind for endpoint in endpoints] == [protocol.ExposeKind.HTTPS, protocol.ExposeKind.HTTP]
+
+    proxy_labels, routes = tcplog_proxy(
+        'app', exposes, 'abc123', 'ti-abc123-routing-0', 'ti-chall-app-abc123', http_via_proxy=True
+    )
+    https_router = 'ti-abc123-app-0'
+    http_router = 'ti-abc123-app-1'
+    assert proxy_labels[f'traefik.http.routers.{https_router}.rule'] == 'Host(`web-abc123.instances.example.com`)'
+    assert proxy_labels[f'traefik.http.routers.{https_router}.tls'] == 'true'
+    assert proxy_labels[f'traefik.http.services.{https_router}.loadbalancer.server.port'] == '10000'
+    # an https expose without an http one redirects plain http to https
+    assert f'traefik.http.routers.{https_router}-redirect.middlewares' in proxy_labels
+    assert proxy_labels[f'traefik.http.services.{http_router}.loadbalancer.server.port'] == '10001'
+    assert f'traefik.http.routers.{http_router}.tls' not in proxy_labels
+    assert proxy_labels['traefik.enable'] == 'true'
+    assert routes == [
+        {
+            'listen': 10000,
+            'target': 'ti-chall-app-abc123:8080',
+            'host': 'web-abc123.instances.example.com',
+            'mode': 'http',
+        },
+        {
+            'listen': 10001,
+            'target': 'ti-chall-app-abc123:80',
+            'host': 'plain-abc123.instances.example.com',
+            'mode': 'http',
+        },
+    ]
+
+
+def test_http_proxy_alone_leaves_tcp_routing_on_the_container() -> None:
+    exposes = make_exposes(protocol.ExposeKind.TCP_SSL)
+    labels: dict[str, str] = {}
+    expose_ports(labels, 'app', exposes, 'abc123', 'net', [0, 1], http_via_proxy=True)
+    assert tcp_labels(labels)
+    assert not [key for key in labels if key.startswith('traefik.http.')]
+
+    proxy_labels, routes = tcplog_proxy(
+        'app', exposes, 'abc123', 'net', 'target', tcp_via_proxy=False, http_via_proxy=True
+    )
+    assert not tcp_labels(proxy_labels)
+    assert [route['mode'] for route in routes] == ['http']
+
+
+def test_http_direct_routing_is_unchanged() -> None:
+    labels: dict[str, str] = {}
+    expose_ports(labels, 'app', http_exposes(), 'abc123', 'net', [0, 1])
+    assert labels['traefik.http.services.ti-abc123-app-0.loadbalancer.server.port'] == '8080'
+    assert labels['traefik.http.routers.ti-abc123-app-0.tls'] == 'true'
+    assert labels['traefik.http.services.ti-abc123-app-1.loadbalancer.server.port'] == '80'

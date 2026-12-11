@@ -47,13 +47,21 @@ async def create_container(  # noqa: PLR0913
     env_context: dict[str, str],
     *,
     tcp_via_proxy: bool = False,
+    http_via_proxy: bool = False,
 ) -> tuple[DockerContainer, list[protocol.RCTFInstanceDetails.Endpoint]]:
     labels = common_labels.copy()
     instance_id = common_labels[ContainerLabels.INSTANCE_ID]
     actual_svc_name = container_name(challenge_integration_id, svc_name, instance_id)
 
     _, exposed = expose_ports(
-        labels, svc_name, exposes, instance_id, routing_network, global_indices, tcp_via_proxy=tcp_via_proxy
+        labels,
+        svc_name,
+        exposes,
+        instance_id,
+        routing_network,
+        global_indices,
+        tcp_via_proxy=tcp_via_proxy,
+        http_via_proxy=http_via_proxy,
     )
 
     endpoints_config: dict[str, dict] = {networks_created[network]: {} for network in container.networks}
@@ -133,20 +141,32 @@ async def create_tcplog_container(  # noqa: PLR0913
     svc_index: int,
     routing_network: str,
     networks_created: list[str],
+    *,
+    tcp_via_proxy: bool = True,
+    http_via_proxy: bool = False,
 ) -> DockerContainer | None:
-    """The logging proxy in front of a container's tcp and tcp-ssl exposes.
+    """The logging proxy in front of a container's exposes.
 
-    Traefik routes tcp-ssl exposes through it. Plain tcp exposes are published
+    Traefik routes tcp-ssl exposes through it, and with `http_via_proxy` http
+    and https exposes too, whose request bodies it logs. Plain tcp exposes are published
     from it on a free host port in TCP_PORT_RANGE, which needs a non-internal
     network: it gets its own, appended to `networks_created` so a failed start
     cleans it up. Otherwise it lives only on the container's routing network,
     so it can reach nothing but that container. It carries the instance's
     labels, so stopping or pruning the instance removes it with the rest.
-    None when the container has no tcp or tcp-ssl exposes.
+    None when the container has nothing for it to carry.
     """
     instance_id = common_labels[ContainerLabels.INSTANCE_ID]
     target = container_name(challenge_integration_id, svc_name, instance_id)
-    traefik_labels, routes = tcplog_proxy(svc_name, exposes, instance_id, routing_network, target)
+    traefik_labels, routes = tcplog_proxy(
+        svc_name,
+        exposes,
+        instance_id,
+        routing_network,
+        target,
+        tcp_via_proxy=tcp_via_proxy,
+        http_via_proxy=http_via_proxy,
+    )
     if not routes:
         return None
 
@@ -177,6 +197,7 @@ async def create_tcplog_container(  # noqa: PLR0913
                 f'TCPLOG_ROUTES={orjson.dumps(routes).decode()}',
                 f'TCPLOG_MAX_BYTES={config.TCPLOG_MAX_BYTES}',
                 f'TCPLOG_FLUSH_SECONDS={config.TCPLOG_FLUSH_SECONDS}',
+                f'HTTPLOG_MAX_BODY_BYTES={config.HTTPLOG_MAX_BODY_BYTES}',
             ],
             'Labels': labels,
             'ExposedPorts': exposed_ports or None,

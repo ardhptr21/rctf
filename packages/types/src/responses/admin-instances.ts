@@ -154,6 +154,54 @@ export const GoodInstanceSessionsIngest = response(
   }
 )
 
+export const GoodInstanceRequestBodiesIngest = response(
+  'goodInstanceRequestBodiesIngest',
+  {
+    status: 200,
+    message: 'The request bodies were recorded.',
+    data: z.object({
+      stored: example(z.int(), 12).check(
+        z.describe('Bodies matched to an instance and stored.')
+      ),
+      unmatched: example(z.int(), 0).check(
+        z.describe(
+          'Bodies sent to no recorded instance: unknown hosts, admin teams, or outside the instance lifetime.'
+        )
+      ),
+      invalid: example(z.int(), 0).check(
+        z.describe("Entries that are not the proxy's request body records.")
+      ),
+    }),
+  }
+)
+
+export const GoodAdminInstanceRequestBody = response(
+  'goodAdminInstanceRequestBody',
+  {
+    status: 200,
+    message: 'The request body was retrieved.',
+    data: z.nullable(
+      z.object({
+        contentType: example(
+          z.nullable(z.string()),
+          'application/x-www-form-urlencoded'
+        ).check(z.describe("The request's Content-Type header, if any.")),
+        bytes: example(z.int(), 19).check(
+          z.describe('Size of the whole body in bytes.')
+        ),
+        truncated: example(z.boolean(), false).check(
+          z.describe(
+            'Whether only the first part of the body was kept, or the connection ended before the body did.'
+          )
+        ),
+        data: example(z.string(), 'dXNlcj1hJnBhc3M9aHVudGVyMg==').check(
+          z.describe('The kept bytes of the body, base64.')
+        ),
+      })
+    ),
+  }
+)
+
 export const BadUnknownInstance = response('badUnknownInstance', {
   status: 404,
   message: 'The instance could not be found.',
@@ -240,6 +288,11 @@ export const GoodAdminInstanceRequests = response('goodAdminInstanceRequests', {
           ),
           userAgent: example(z.nullable(z.string()), 'curl/8.5.0').check(
             z.describe('User-Agent header, or `null`.')
+          ),
+          bodyBytes: example(z.nullable(z.int()), 19).check(
+            z.describe(
+              "Size of the request's body when the instancer's logging proxy recorded one, or `null`. Fetch it from `/v2/admin/instances/:id/requests/:requestId/body`."
+            )
           ),
         })
       )
