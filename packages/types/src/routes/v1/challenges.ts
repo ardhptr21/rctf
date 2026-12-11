@@ -26,6 +26,7 @@ export const GetChallengesRoute = defineRoute({
   goodResponses: [GoodChallenges],
   badResponses: [BadNotStarted, BadPerms, BadToken, BadNoTeam],
   authRequired: false,
+  optionalAuth: true,
   onlyWhenStarted: true,
   onlyWhenStartedPermissionsBypass: Permissions.challsRead,
   pageAccess: AccessControlledPage.Challenges,

@@ -20,6 +20,13 @@ export abstract class UploadProvider extends BaseProvider {
   abstract getFileUrl: (key: string) => Promise<string | null>
   abstract getFileInfo: (key: string) => Promise<FileInfo>
 
+  // A response serving a file this provider stores and rCTF itself serves,
+  // given its URL, or null when rCTF doesn't serve it (files on S3, GCS or
+  // any other host are fetched from there instead).
+  async serveFile(_url: string): Promise<Response | null> {
+    return null
+  }
+
   private getAttachmentKey(hash: string, name: string): string {
     return `${hash}/${name}`
   }

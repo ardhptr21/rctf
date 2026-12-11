@@ -15,10 +15,10 @@ rCTF checks every flag submission for signs of cheating and collects what it fin
 | **Duplicate AI link** | Medium | Two teams gave the same AI conversation link for the same challenge. |
 | **Shared IP** | Medium | Two teams submitted from the same IP address within the shared-IP window. |
 | **Unlisted AI link** | High | A team gave an AI link that matches none of the allowed AI link patterns, set under **Admin → Settings → Submissions**. |
-| **Solved without download** | Medium | A team solved a challenge that has attachments without ever downloading one from the challenge page. |
+| **Solved without download** | Medium | A team solved a challenge that has attachments without ever downloading one through its own links. |
 | **Mixed AI source** | Medium | A team gave an AI link from a different site than the one it usually uses. Off by default. |
 
-The last three concern one team, so their cases have a single team. **Solved without download** relies on the challenge page reporting each download, so a team that fetched the file another way (a direct link shared by a teammate, or a script) is flagged too: treat it as a reason to look closer, not as proof.
+The last three concern one team, so their cases have a single team. **Solved without download** counts downloads on the server: a signed-in team sees each attachment behind a link of its own (`/api/v2/challs/:id/files/...`), and every fetch of it is recorded, whether from the browser, `wget`, `curl` or a script using the API with the team's token. A team is still flagged if it only fetched the file another way, such as a link from another team or the attachment's direct storage URL, which is often the point: treat it as a reason to look closer, not as proof.
 
 Admin teams are never scanned or matched, since they [don't score](/admin/teams/#admin-teams-dont-score). The same piece of evidence between the same two teams is only recorded once, so repeated attempts don't pile up.
 

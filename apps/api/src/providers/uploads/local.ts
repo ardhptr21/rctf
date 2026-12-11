@@ -42,26 +42,33 @@ export default class LocalProvider extends UploadProvider {
     // reserved characters (& ; + ...) percent-encoded and breaks lookups for
     // keys produced by encodeKey, so serve files with the exact inverse
     app.get('/uploads/*', async (c, next) => {
-      let file: ReturnType<typeof Bun.file>
-      try {
-        const key = new URL(c.req.raw.url).pathname
-          .split('/')
-          .slice(2)
-          .map(decodeURIComponent)
-          .join('/')
+      const served = await this.serveFile(new URL(c.req.raw.url).pathname)
+      return served ?? next()
+    })
+  }
 
-        file = Bun.file(this.resolveUploadPath(key))
-        if (!(await file.exists())) {
-          return next()
-        }
-      } catch {
-        return next()
-      }
-
-      c.header('content-type', file.type || 'application/octet-stream')
-      c.header('cache-control', 'public, max-age=31557600, immutable')
-      c.header('content-disposition', 'attachment')
-      return c.body(file.stream())
+  override async serveFile(url: string): Promise<Response | null> {
+    if (!url.startsWith('/uploads/')) return null
+    let file: ReturnType<typeof Bun.file>
+    try {
+      const key = url
+        .split('?')[0]!
+        .split('/')
+        .slice(2)
+        .map(decodeURIComponent)
+        .join('/')
+      file = Bun.file(this.resolveUploadPath(key))
+      if (!(await file.exists())) return null
+    } catch {
+      return null
+    }
+    return new Response(file.stream(), {
+      headers: {
+        'content-type': file.type || 'application/octet-stream',
+        'content-length': String(file.size),
+        'cache-control': 'public, max-age=31557600, immutable',
+        'content-disposition': 'attachment',
+      },
     })
   }
 

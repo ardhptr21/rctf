@@ -1,6 +1,7 @@
 import { ChallengeScoringKind, GetChallengesRouteV2 } from '@rctf/types'
 import { adminBotEnabled } from '../../../../providers/instances/admin-bot'
 import { instancerEnabled } from '../../../../providers/instances/instancer'
+import { filesForTeam } from '../../../../services/challenge-downloads'
 import { getChallenges } from '../../../../services/challenges'
 import {
   resolveInstancerActions,
@@ -21,7 +22,8 @@ challsGroup.route(GetChallengesRouteV2, async ({ res, ctx, user }) => {
       return {
         id: item.id,
         ...item.data,
-        files: item.data.files.map(file => ({
+        // a signed-in team gets links that record its downloads
+        files: filesForTeam(user?.id, item.id, item.data.files).map(file => ({
           name: file.name,
           url: file.url,
           size: file.size ?? null,

@@ -26,7 +26,7 @@ order: 20
 
 ::route-meta{def="RecordChallengeDownloadRouteV2"}
 
-The challenge page calls this route when a team downloads an attachment, because the files themselves are served straight from the upload host. [Cheat detection](/admin/integrity/) uses it to flag solves without a download. Only URLs listed on the challenge are accepted, and each team's first download of each file is kept.
+Records that a team downloaded an attachment, for [cheat detection](/admin/integrity/). The challenge page no longer needs it: the challenge lists give a signed-in team its own link to each attachment, `<route>GET /api/v2/challs/:id/files/:index/:key/:name</route>`, which records the download on the server and then serves the file, or redirects to it when it's stored elsewhere. This route remains for clients that fetch files from their stored URLs. Only the challenge's attachments, by their stored URL or the team's link, are accepted, and each team's first download of each file is kept.
 
 ::request-body{def="RecordChallengeDownloadRouteV2" source="params" title="Path parameters"}
 

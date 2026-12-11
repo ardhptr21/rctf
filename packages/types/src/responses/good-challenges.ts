@@ -23,7 +23,13 @@ export const GoodChallenges = response('goodChallenges', {
           name: example(z.string(), 'chall.zip').check(
             z.describe('File name.')
           ),
-          url: z.string().check(z.describe('Download URL.')),
+          url: z
+            .string()
+            .check(
+              z.describe(
+                "Download URL. A signed-in team gets its own link, which records the team's download and then serves the file."
+              )
+            ),
         })
       ),
       points: omitWhenNull(z.int()).check(z.describe('Current point value.')),

@@ -14,6 +14,10 @@ import { adminBotProvider } from './providers/instances/admin-bot'
 import { analyticsProvider } from './providers/instances/analytics'
 import { uploadProvider } from './providers/instances/uploads'
 import { routeModules } from './routes'
+import {
+  DOWNLOAD_FILE_PATH,
+  downloadFileHandler,
+} from './routes/v2/challs/download-file'
 import { analyticsScriptHandler } from './routes/v2/integrations/routes/get-analytics-script'
 import { startLeaderboardWorker, stopWorkers } from './workers'
 
@@ -127,6 +131,7 @@ export const setupFullApiApp = async () => {
     '/api/v2/integrations/analytics/script',
     analyticsProvider ? analyticsScriptHandler : badEndpointMiddleware
   )
+  app.get(DOWNLOAD_FILE_PATH, downloadFileHandler)
   registerApiRoutes(app, {
     adminBot: adminBotProvider?.authMiddleware || badEndpointMiddleware,
     dynamicChallenge: dynamicChallengeAuthMiddleware,
