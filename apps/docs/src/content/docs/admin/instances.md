@@ -45,7 +45,7 @@ Instances with a `tcp-ssl` endpoint also list their **TCP connections**, from th
 
 - **Each connection** shows when it opened, the client IP, how long it lasted and the bytes each way. It's tagged **Open** while it's still connected, **Truncated** when more was sent than is kept, and **Error** when it ended abnormally, for example when the challenge couldn't be reached.
 - **Click a connection** to see its transcript: what the client sent and what the challenge answered, in order, each with its time since the connection opened. **Text** shows printable characters as they are and escapes the rest as `\xNN`. **Hex** shows a hex dump. **Copy** copies the transcript.
-- **Only the first 16 KB in each direction** is kept by default. Byte counts still cover everything.
+- **Only the first 16 KB in each direction** is kept by default, up to 1 MB when [raised](/integrations/instancer/request-logs/#keeping-more). Byte counts still cover everything, and a connection that was cut is tagged **Truncated**.
 - **Each instance keeps its newest 500 connections** by default (`instanceRequestLogs.maxSessionsPerInstance`).
 
 The detail view has its own link (`?instance=<id>`), so you can share it. The **Activity** column counts requests and connections, and a team profile's **Instances** tab opens the same details from that count.

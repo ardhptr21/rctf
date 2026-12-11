@@ -202,6 +202,35 @@ export const GoodAdminInstanceRequestBody = response(
   }
 )
 
+export const GoodAdminInstanceSessionTranscript = response(
+  'goodAdminInstanceSessionTranscript',
+  {
+    status: 200,
+    message: 'The transcript was retrieved.',
+    data: z.nullable(
+      z.object({
+        transcript: z
+          .array(
+            z.object({
+              dir: example(z.enum(['in', 'out']), 'in').check(
+                z.describe(
+                  '`in` for what the client sent, `out` for what the challenge answered.'
+                )
+              ),
+              t: example(z.int(), 1200).check(
+                z.describe('Milliseconds after the connection opened.')
+              ),
+              data: example(z.string(), 'ZmxhZwo=').check(
+                z.describe('The bytes, base64-encoded.')
+              ),
+            })
+          )
+          .check(z.describe('What was sent each way, in order.')),
+      })
+    ),
+  }
+)
+
 export const BadUnknownInstance = response('badUnknownInstance', {
   status: 404,
   message: 'The instance could not be found.',
@@ -339,28 +368,16 @@ export const GoodAdminInstanceSessions = response('goodAdminInstanceSessions', {
               'Whether the transcript stops early: only the start of each direction is kept.'
             )
           ),
+          transcriptBytes: example(z.int(), 443).check(
+            z.describe(
+              'Bytes kept in the transcript, both ways. Fetch it from `/v2/admin/instances/:id/sessions/:sessionId/transcript`.'
+            )
+          ),
           error: example(z.nullable(z.string()), null).check(
             z.describe(
               'Why it ended abnormally, such as the challenge being unreachable, or `null`.'
             )
           ),
-          transcript: z
-            .array(
-              z.object({
-                dir: example(z.enum(['in', 'out']), 'in').check(
-                  z.describe(
-                    '`in` for what the client sent, `out` for what the challenge answered.'
-                  )
-                ),
-                t: example(z.int(), 1200).check(
-                  z.describe('Milliseconds after the connection opened.')
-                ),
-                data: example(z.string(), 'ZmxhZwo=').check(
-                  z.describe('The bytes, base64-encoded.')
-                ),
-              })
-            )
-            .check(z.describe('What was sent each way, in order.')),
         })
       )
       .check(z.describe('This page of connections, newest first.')),

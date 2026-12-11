@@ -4,6 +4,7 @@ import {
   GetAdminInstanceRequestBodyRouteV2,
   GetAdminInstanceRouteV2,
   GetAdminInstanceSessionsRouteV2,
+  GetAdminInstanceSessionTranscriptRouteV2,
   FilterAdminSubmissionsRouteV2,
   FilterAdminUsersRouteV2,
   GetAdminBotStatusRouteV2,
@@ -26,6 +27,7 @@ import {
   GoodAdminInstanceRequestBody,
   GoodAdminInstanceRequests,
   GoodAdminInstanceSessions,
+  GoodAdminInstanceSessionTranscript,
   GoodAdminInstances,
   GoodAdminIntegrityCases,
   GoodAdminPlayers,
@@ -275,8 +277,7 @@ export function useAdminInstanceRequestBody(
   }))
 }
 
-// each connection carries up to 32 KB of transcript
-const INSTANCE_SESSIONS_PAGE_SIZE = 25
+const INSTANCE_SESSIONS_PAGE_SIZE = 50
 
 export function useAdminInstanceSessionsInfinite(
   id: () => string | null,
@@ -306,6 +307,34 @@ export function useAdminInstanceSessionsInfinite(
       placeholderData: keepPreviousData,
     }
   })
+}
+
+// What one connection sent each way, loaded when its row is opened. A
+// transcript can be up to a few MB, so the list leaves it out.
+// `version` changes when the list shows the connection has sent more, so a
+// refresh of the list loads the longer transcript.
+export function useAdminInstanceSessionTranscript(
+  id: () => string,
+  sessionId: () => string,
+  version: () => string
+) {
+  return createQuery(() => ({
+    queryKey: queryKeys.adminInstanceSessionTranscript(
+      id(),
+      sessionId(),
+      version()
+    ),
+    queryFn: async () =>
+      unwrapData(
+        await apiRequest(GetAdminInstanceSessionTranscriptRouteV2, {
+          id: id(),
+          sessionId: sessionId(),
+        }),
+        GoodAdminInstanceSessionTranscript
+      ),
+    staleTime: Number.POSITIVE_INFINITY,
+    placeholderData: keepPreviousData,
+  }))
 }
 
 export function useAdminIntegrityCasesInfinite(

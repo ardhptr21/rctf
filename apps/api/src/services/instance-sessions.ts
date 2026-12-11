@@ -17,9 +17,8 @@ const MAX_KEY = 64
 const MAX_HOST = 255
 const MAX_IP = 64
 const MAX_ERROR = 200
-const MAX_CHUNKS = 4000
-// what is kept of each direction; the proxy keeps 16 KB by default
-const MAX_TRANSCRIPT_BYTES = 64 * 1024
+// the proxy stops recording at this many chunks too
+const MAX_CHUNKS = 20_000
 const KEY_PATTERN = /^[A-Za-z0-9_-]+$/
 const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/
 
@@ -53,13 +52,14 @@ const decodedLength = (data: string) =>
 // The transcript chunks, or null when any is malformed. Chunks past the
 // per-direction limit are dropped, which marks the session truncated.
 const parseTranscript = (
-  value: unknown
+  value: unknown,
+  maxBytes: number
 ): { chunks: InstanceSessionChunk[]; cut: boolean } | null => {
-  if (!Array.isArray(value) || value.length > MAX_CHUNKS) return null
+  if (!Array.isArray(value)) return null
   const kept = { in: 0, out: 0 }
   const chunks: InstanceSessionChunk[] = []
-  let cut = false
-  for (const chunk of value as unknown[]) {
+  let cut = value.length > MAX_CHUNKS
+  for (const chunk of (value as unknown[]).slice(0, MAX_CHUNKS)) {
     if (typeof chunk !== 'object' || chunk === null) return null
     const { dir, t, data } = chunk as Record<string, unknown>
     if (dir !== 'in' && dir !== 'out') return null
@@ -73,7 +73,7 @@ const parseTranscript = (
       return null
     }
     const size = decodedLength(data)
-    if (kept[dir] + size > MAX_TRANSCRIPT_BYTES) {
+    if (kept[dir] + size > maxBytes) {
       cut = true
       continue
     }
@@ -86,7 +86,8 @@ const parseTranscript = (
 // One connection record printed by the instancer's tcplog proxy, or null for
 // anything else.
 export const parseTcpSession = (
-  entry: Record<string, unknown>
+  entry: Record<string, unknown>,
+  maxBytes = config.instanceRequestLogs?.maxCapturedBytes ?? 64 * 1024
 ): ParsedSession | null => {
   if (entry.kind !== 'tcp-session') return null
   const sessionKey = text(entry.id, MAX_KEY)
@@ -112,7 +113,7 @@ export const parseTcpSession = (
   }
   const at = Date.parse(started)
   if (Number.isNaN(at)) return null
-  const transcript = parseTranscript(entry.transcript)
+  const transcript = parseTranscript(entry.transcript, maxBytes)
   if (!transcript) return null
 
   const error =
@@ -160,7 +161,7 @@ export const ingestInstanceSessions = async (
   entries: readonly Record<string, unknown>[],
   maxPerInstance = config.instanceRequestLogs?.maxSessionsPerInstance ?? 500
 ): Promise<IngestResult> => {
-  const parsed = entries.map(parseTcpSession)
+  const parsed = entries.map(entry => parseTcpSession(entry))
   const valid = parsed.filter(session => session !== null)
   const invalid = parsed.length - valid.length
   if (valid.length === 0) return { stored: 0, unmatched: 0, invalid }
@@ -267,7 +268,11 @@ export const getInstanceSessions = async (
         bytesOut: instanceSessions.bytesOut,
         truncated: instanceSessions.truncated,
         error: instanceSessions.error,
-        transcript: instanceSessions.transcript,
+        // the transcript itself loads when a connection is opened
+        transcriptBytes: sql<number>`coalesce((
+          SELECT sum(octet_length(decode(chunk->>'data', 'base64')))
+          FROM jsonb_array_elements(${instanceSessions.transcript}) AS chunk
+        ), 0)::int`,
       })
       .from(instanceSessions)
       .where(where)
@@ -298,4 +303,22 @@ export const getInstanceSessionSummary = async (
     .from(instanceSessions)
     .where(eq(instanceSessions.instanceId, instanceId))
   return row ?? { kept: 0, uniqueIps: 0 }
+}
+
+// What one of an instance's connections sent each way, or null if it's gone.
+export const getInstanceSessionTranscript = async (
+  db: DatabaseClient,
+  instanceId: string,
+  sessionId: number
+) => {
+  const [row] = await db
+    .select({ transcript: instanceSessions.transcript })
+    .from(instanceSessions)
+    .where(
+      and(
+        eq(instanceSessions.instanceId, instanceId),
+        eq(instanceSessions.id, sessionId)
+      )
+    )
+  return row ?? null
 }

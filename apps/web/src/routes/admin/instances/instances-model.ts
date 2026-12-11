@@ -6,6 +6,7 @@ import {
   type GetAdminInstanceRequestsRouteV2,
   type GetAdminInstanceRouteV2,
   type GetAdminInstanceSessionsRouteV2,
+  type GetAdminInstanceSessionTranscriptRouteV2,
   type RouteResponseData,
 } from '@rctf/types'
 import type { AdminInstancesQueryParams } from '$lib/query/keys'
@@ -24,7 +25,9 @@ export type InstanceRequest = RouteResponseData<
 export type InstanceSession = RouteResponseData<
   typeof GetAdminInstanceSessionsRouteV2
 >['sessions'][number]
-export type TranscriptChunk = InstanceSession['transcript'][number]
+export type TranscriptChunk = NonNullable<
+  RouteResponseData<typeof GetAdminInstanceSessionTranscriptRouteV2>
+>['transcript'][number]
 
 export const PAGE_SIZE = 50
 export const ROW_HEIGHT = 52
@@ -281,10 +284,10 @@ export function formatOffset(ms: number): string {
 // The whole transcript as plain text, for copying: each chunk under a line
 // saying who sent it and when.
 export function transcriptToText(
-  session: InstanceSession,
+  transcript: readonly TranscriptChunk[],
   mode: TranscriptMode
 ): string {
-  return session.transcript
+  return transcript
     .map(
       chunk =>
         `${chunk.dir === 'in' ? '>>> client' : '<<< challenge'} ${formatOffset(chunk.t)}\n${renderChunk(chunk, mode)}`
@@ -319,7 +322,7 @@ export function sessionDetails(
       ? [
           {
             label: 'Transcript',
-            value: 'Only the start of each direction is kept',
+            value: `Only the start of each direction is kept: ${formatBytes(session.transcriptBytes)} in all`,
           },
         ]
       : []),

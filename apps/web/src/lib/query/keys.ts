@@ -81,6 +81,11 @@ export const queryKeys = {
     id: string,
     params: AdminInstanceSessionsQueryParams
   ) => ['admin', 'instances', id, 'sessions', params] as const,
+  adminInstanceSessionTranscript: (
+    id: string,
+    sessionId: string,
+    version: string
+  ) => ['admin', 'instances', id, 'transcript', sessionId, version] as const,
   adminIntegrityCases: (params: AdminIntegrityCasesQueryParams) =>
     ['admin', 'integrity', 'list', params] as const,
   adminIntegrityCase: (id: string) => ['admin', 'integrity', id] as const,

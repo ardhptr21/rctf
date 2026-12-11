@@ -162,6 +162,16 @@ export const ServerConfigSchema = z.object({
         z.int().check(z.gte(1)).check(z.lte(10_000)),
         500
       ),
+      // bytes kept of each direction of a TCP connection, and of each HTTP
+      // request body; the instancer's TCPLOG_MAX_BYTES and
+      // HTTPLOG_MAX_BODY_BYTES decide how much it sends
+      maxCapturedBytes: z._default(
+        z
+          .int()
+          .check(z.gte(1024))
+          .check(z.lte(1024 * 1024)),
+        64 * 1024
+      ),
     })
   ),
 

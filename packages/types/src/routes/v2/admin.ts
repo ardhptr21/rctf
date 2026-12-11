@@ -48,6 +48,7 @@ import {
   GoodAdminInstanceRequestBody,
   GoodAdminInstanceRequests,
   GoodAdminInstanceSessions,
+  GoodAdminInstanceSessionTranscript,
   GoodAdminInstances,
   GoodAdminTeamJoinCodes,
   GoodAdminTeamsImport,
@@ -465,6 +466,23 @@ export const GetAdminInstanceSessionsRouteV2 = defineRoute({
     ).check(z.describe('Only connections from this IP.')),
   }),
   goodResponses: [GoodAdminInstanceSessions],
+  badResponses: [BadBody, BadUnknownInstance, BadPerms, BadToken],
+  authRequired: true,
+  permissions: Permissions.usersWrite | Permissions.challsRead,
+})
+
+// What one TCP connection sent each way, as the logging proxy kept it.
+export const GetAdminInstanceSessionTranscriptRouteV2 = defineRoute({
+  path: '/v2/admin/instances/:id/sessions/:sessionId/transcript',
+  method: 'GET',
+  params: z.object({
+    id: z.string().check(z.describe('Instance history entry ID.')),
+    sessionId: z
+      .string()
+      .check(z.regex(/^\d{1,19}$/))
+      .check(z.describe('Connection ID, from the connections list.')),
+  }),
+  goodResponses: [GoodAdminInstanceSessionTranscript],
   badResponses: [BadBody, BadUnknownInstance, BadPerms, BadToken],
   authRequired: true,
   permissions: Permissions.usersWrite | Permissions.challsRead,

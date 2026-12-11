@@ -1,21 +1,17 @@
 <script lang="ts">
   import { IconArrowClockwise, IconCaretRight } from '$lib/icons'
   import { useAdminInstanceSessionsInfinite } from '$lib/query/admin'
-  import { toast } from '$lib/toast'
   import Button from '$lib/ui/button.svelte'
   import Spinner from '$lib/ui/spinner.svelte'
   import { formatLocalTime } from '$lib/utils/time'
   import {
     formatBytes,
     formatDurationMs,
-    formatOffset,
-    renderChunk,
     sessionDetails,
-    transcriptToText,
     type AdminInstanceDetail,
-    type InstanceSession,
     type TranscriptMode,
   } from './instances-model'
+  import SessionTranscript from './session-transcript.svelte'
 
   type Props = {
     instanceId: string | null
@@ -53,15 +49,6 @@
 
   const toggle = (id: string) => {
     expandedId = expandedId === id ? null : id
-  }
-
-  async function copyTranscript(session: InstanceSession) {
-    try {
-      await navigator.clipboard.writeText(transcriptToText(session, mode))
-      toast.success('Transcript copied.')
-    } catch {
-      toast.error('Could not copy the transcript.')
-    }
   }
 </script>
 
@@ -192,31 +179,14 @@
                   </dd>
                 {/each}
               </dl>
-              <transcript-head>
-                <span>Transcript</span>
-                {#if session.transcript.length > 0}
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onclick={() => copyTranscript(session)}>Copy</Button
-                  >
-                {/if}
-              </transcript-head>
-              <transcript>
-                {#each session.transcript as chunk, i (i)}
-                  <chunk data-dir={chunk.dir}>
-                    <chunk-head>
-                      <strong
-                        >{chunk.dir === 'in' ? 'Client' : 'Challenge'}</strong
-                      >
-                      <span>{formatOffset(chunk.t)}</span>
-                    </chunk-head>
-                    <pre data-mode={mode}>{renderChunk(chunk, mode)}</pre>
-                  </chunk>
-                {:else}
-                  <muted>Nothing was sent either way.</muted>
-                {/each}
-              </transcript>
+              {#if instanceId}
+                <SessionTranscript
+                  {instanceId}
+                  sessionId={session.id}
+                  version="{session.bytesIn}:{session.bytesOut}:{session.open}"
+                  {mode}
+                />
+              {/if}
             </td>
           </tr>
         {/if}
@@ -457,65 +427,6 @@
     }
     &[data-tone='danger'] {
       color: var(--foreground-destructive);
-    }
-  }
-
-  transcript-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-block: var(--space-s) var(--space-2xs);
-    color: var(--foreground-l3);
-  }
-
-  transcript {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2xs);
-    max-block-size: 24rem;
-    overflow: auto;
-  }
-
-  chunk {
-    display: block;
-    padding: var(--space-3xs) var(--space-2xs);
-    background: var(--background-l3);
-    border-radius: var(--radius-md);
-
-    &[data-dir='out'] {
-      background: var(--background-l1);
-      border: 1px solid var(--border);
-    }
-  }
-
-  chunk-head {
-    display: flex;
-    gap: var(--space-2xs);
-    color: var(--foreground-l4);
-    font-size: var(--step--2);
-
-    strong {
-      color: var(--foreground-l2);
-      font-weight: 600;
-    }
-  }
-
-  chunk[data-dir='in'] chunk-head strong {
-    color: var(--foreground-sky-l1);
-  }
-
-  pre {
-    margin: 0;
-    color: var(--foreground-l1);
-    font-family: var(--font-mono);
-    font-size: var(--step--1);
-    white-space: pre-wrap;
-    word-break: break-all;
-
-    &[data-mode='hex'] {
-      overflow-x: auto;
-      white-space: pre;
-      word-break: normal;
     }
   }
 

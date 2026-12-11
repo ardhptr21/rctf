@@ -27,7 +27,7 @@ order: 44
 
 ::route-meta{def="GetAdminInstanceSessionsRouteV2"}
 
-The TCP connections to an instance's `tcp-ssl` endpoints, newest first, from the Docker instancer's [logging proxy](/integrations/instancer/request-logs/#tcp-connections). Each comes with the start of what was sent each way. Only the newest `instanceRequestLogs.maxSessionsPerInstance` connections are kept.
+The TCP connections to an instance's `tcp-ssl` endpoints, newest first, from the Docker instancer's [logging proxy](/integrations/instancer/request-logs/#tcp-connections). Each says how much of what was sent each way is kept; fetch that from [Connection transcript](/api/admin/instance-session-transcript/). Only the newest `instanceRequestLogs.maxSessionsPerInstance` connections are kept.
 
 ::request-body{def="GetAdminInstanceSessionsRouteV2" source="params" title="Path parameters"}
 

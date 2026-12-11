@@ -3,6 +3,7 @@ import {
   GetAdminInstanceRequestsRouteV2,
   GetAdminInstanceRouteV2,
   GetAdminInstanceSessionsRouteV2,
+  GetAdminInstanceSessionTranscriptRouteV2,
 } from '@rctf/types'
 import { getAdminInstance } from '../../../../services/instance-history'
 import { getInstanceRequestBody } from '../../../../services/instance-request-bodies'
@@ -13,6 +14,7 @@ import {
 import {
   getInstanceSessions,
   getInstanceSessionSummary,
+  getInstanceSessionTranscript,
 } from '../../../../services/instance-sessions'
 import adminGroup from '../group'
 
@@ -95,6 +97,22 @@ adminGroup.route(
         ctx.var.db,
         params.id,
         Number(params.requestId)
+      )
+    )
+  }
+)
+
+adminGroup.route(
+  GetAdminInstanceSessionTranscriptRouteV2,
+  async ({ ctx, res, params }) => {
+    if (!(await getAdminInstance(ctx.var.db, params.id))) {
+      return res.badUnknownInstance()
+    }
+    return res.goodAdminInstanceSessionTranscript(
+      await getInstanceSessionTranscript(
+        ctx.var.db,
+        params.id,
+        Number(params.sessionId)
       )
     )
   }

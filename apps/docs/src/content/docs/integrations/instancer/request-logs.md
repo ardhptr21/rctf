@@ -21,6 +21,7 @@ instanceRequestLogs:
   token: a-long-random-secret
   maxRequestsPerInstance: 2000
   maxSessionsPerInstance: 500
+  maxCapturedBytes: 65536
 ```
 
 | Field | Type | Default | Description |
@@ -28,6 +29,7 @@ instanceRequestLogs:
 | `<red>instanceRequestLogs.token</red>` | `string{:ts}` | | Bearer token Vector sends. Without it, the ingest routes don't exist |
 | `<red>instanceRequestLogs.maxRequestsPerInstance</red>` | `number{:ts}` | `2000{:ts}` | Requests kept per instance. Older ones are dropped, but still counted in the instance's total |
 | `<red>instanceRequestLogs.maxSessionsPerInstance</red>` | `number{:ts}` | `500{:ts}` | TCP connections kept per instance. Older ones are dropped, but still counted |
+| `<red>instanceRequestLogs.maxCapturedBytes</red>` | `number{:ts}` | `65536{:ts}` | Bytes kept of each direction of a TCP connection, and of each HTTP request body, from 1 KB up to 1 MB (`1048576`). See [Keeping more](#keeping-more) |
 
 ## Docker instancer
 
@@ -82,7 +84,7 @@ Without that transport, Traefik can't route to the proxies and TCP endpoints sto
 | --- | --- | --- |
 | `TCPLOG_ENABLED` | `true` | `false` routes TCP endpoints directly, without logging |
 | `TCPLOG_IMAGE` | `tiny-instancer-tcplog:latest` | The proxy's image |
-| `TCPLOG_MAX_BYTES` | `16384` | Bytes of transcript kept per direction. rCTF keeps at most 64 KB |
+| `TCPLOG_MAX_BYTES` | `16384` | Bytes of transcript kept per direction. rCTF keeps up to `maxCapturedBytes` |
 | `TCPLOG_FLUSH_SECONDS` | `30` | How often an open connection is reported |
 | `TCPLOG_MEM_LIMIT` | `32m` | The proxy's memory limit |
 | `TCPLOG_SERVERS_TRANSPORT` | `tcplog@file` | The Traefik `serversTransport` that sends the PROXY header. Empty uses Traefik's older per-service setting, which Traefik 3 still accepts but marks deprecated |
@@ -108,11 +110,37 @@ It is on by default once the tcplog image is built (see [TCP connections](#tcp-c
 | Setting | Default | Description |
 | --- | --- | --- |
 | `HTTPLOG_ENABLED` | `true` | `false` routes HTTP endpoints straight to the challenge, without recording bodies |
-| `HTTPLOG_MAX_BODY_BYTES` | `16384` | Bytes kept of each body. rCTF keeps at most 64 KB |
+| `HTTPLOG_MAX_BODY_BYTES` | `16384` | Bytes kept of each body. rCTF keeps up to `maxCapturedBytes` |
 
 Bodies hold whatever players send, passwords and flags included. Like the rest of the admin panel, only admins can see them. Each instance keeps as many bodies as requests, `maxRequestsPerInstance`.
 
 Vector sends the bodies to their own endpoint, so an older `conf/vector.yaml` needs the `http_body` transform and the `rctf_bodies` sink from the current one. Without them the bodies are read and dropped.
+
+## Keeping more
+
+By default the proxy sends the first 16 KB of each direction and each body, and rCTF keeps up to 64 KB. To keep up to 1 MB, raise both sides to the same value. On rCTF:
+
+```yaml
+instanceRequestLogs:
+  maxCapturedBytes: 1048576
+```
+
+On the instancer, in its `.env`:
+
+```bash
+TCPLOG_MAX_BYTES=1048576
+HTTPLOG_MAX_BODY_BYTES=1048576
+TCPLOG_MEM_LIMIT=256m
+```
+
+Then restart rCTF and the instancer (`docker compose up -d`). Instances started afterwards use the new limit.
+
+- **Give the proxy more memory.** It holds what it keeps of every open connection, and briefly about three times that while reporting one. With 1 MB a direction, the default 32 MB runs out after a few busy connections. Docker then stops the proxy, and the instance's proxied endpoints stop answering until the instance is restarted.
+- **The database grows with it.** At 1 MB a direction, an instance's 500 kept connections can take up to 1 GB, so consider a lower `maxSessionsPerInstance`.
+- **Open connections are reported every 30 seconds** with everything kept so far, so long busy connections send the same data again. Raise `TCPLOG_FLUSH_SECONDS` to send less.
+- **The admin page loads a transcript only when you open its connection**, so large transcripts don't slow the list.
+
+rCTF's bundled nginx accepts batches of up to 32 MB on the ingest routes. If you put another proxy in front of rCTF, let it accept that much on `/api/v2/integrations/instance-*`.
 
 ## Kubernetes instancer
 

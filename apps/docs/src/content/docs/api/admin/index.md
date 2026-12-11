@@ -34,6 +34,7 @@ aside: true
 | [Instance requests](/api/admin/instance-requests/) | `<route>GET /api/v2/admin/instances/:id/requests</route>` |
 | [Instance request body](/api/admin/instance-request-body/) | `<route>GET /api/v2/admin/instances/:id/requests/:requestId/body</route>` |
 | [Instance connections](/api/admin/instance-sessions/) | `<route>GET /api/v2/admin/instances/:id/sessions</route>` |
+| [Connection transcript](/api/admin/instance-session-transcript/) | `<route>GET /api/v2/admin/instances/:id/sessions/:sessionId/transcript</route>` |
 | [List integrity cases](/api/admin/integrity-cases/) | `<route>GET /api/v2/admin/integrity/cases</route>` |
 | [Integrity case](/api/admin/integrity-case/) | `<route>GET /api/v2/admin/integrity/cases/:id</route>` |
 | [Update integrity case](/api/admin/integrity-case-update/) | `<route>PUT /api/v2/admin/integrity/cases/:id</route>` |

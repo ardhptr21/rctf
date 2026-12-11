@@ -10,6 +10,7 @@ import {
   transcriptToText,
   type AdminInstance,
   type InstanceSession,
+  type TranscriptChunk,
 } from '$routes/admin/instances/instances-model'
 
 const bytes = (...values: number[]) => Uint8Array.from(values)
@@ -28,12 +29,14 @@ const session = (
   bytesOut: 2048,
   truncated: false,
   error: null,
-  transcript: [
-    { dir: 'out', t: 0, data: b64('hello\n') },
-    { dir: 'in', t: 1200, data: b64('flag\n') },
-  ],
+  transcriptBytes: 11,
   ...overrides,
 })
+
+const transcript: TranscriptChunk[] = [
+  { dir: 'out', t: 0, data: b64('hello\n') },
+  { dir: 'in', t: 1200, data: b64('flag\n') },
+]
 
 const instance = (
   endpoints: AdminInstance['endpoints'],
@@ -84,7 +87,7 @@ describe('decodeChunk', () => {
 
 describe('transcriptToText', () => {
   it('labels who sent each chunk and when', () => {
-    expect(transcriptToText(session(), 'text')).toBe(
+    expect(transcriptToText(transcript, 'text')).toBe(
       '<<< challenge +0.00s\nhello\n\n\n>>> client +1.20s\nflag\n'
     )
   })
@@ -115,7 +118,9 @@ describe('sessionDetails', () => {
     expect(rows.find(row => row.label === 'Duration')?.value).toBe(
       '8.40 s so far, still open'
     )
-    expect(rows.some(row => row.label === 'Transcript')).toBe(true)
+    expect(rows.find(row => row.label === 'Transcript')?.value).toBe(
+      'Only the start of each direction is kept: 11 B in all'
+    )
     expect(rows.find(row => row.label === 'Error')?.value).toBe(
       'instance stopped'
     )

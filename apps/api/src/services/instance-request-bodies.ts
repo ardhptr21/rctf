@@ -17,8 +17,6 @@ const MAX_IP = 64
 const MAX_METHOD = 16
 const MAX_PATH = 2048
 const MAX_CONTENT_TYPE = 200
-// what is kept of each body; the proxy keeps 16 KB by default
-const MAX_BODY_BYTES = 64 * 1024
 const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/
 // Traefik logs a request with the time it arrived; the proxy sees it a
 // moment later, and a slow upload's head before its body ends
@@ -53,7 +51,8 @@ const decodedLength = (data: string) =>
 // One request body record printed by the instancer's logging proxy, or null
 // for anything else.
 export const parseRequestBody = (
-  entry: Record<string, unknown>
+  entry: Record<string, unknown>,
+  maxBytes = config.instanceRequestLogs?.maxCapturedBytes ?? 64 * 1024
 ): ParsedRequestBody | null => {
   if (entry.kind !== 'http-request') return null
   const host = text(entry.host, MAX_HOST)
@@ -81,7 +80,7 @@ export const parseRequestBody = (
   if (Number.isNaN(at)) return null
 
   // a proxy with a larger limit than rCTF keeps is cut back, base64-aligned
-  const cut = decodedLength(body) > MAX_BODY_BYTES
+  const cut = decodedLength(body) > maxBytes
   const contentType = text(entry.contentType, 10_000)
   return {
     at: new Date(at).toISOString(),
@@ -92,7 +91,7 @@ export const parseRequestBody = (
     contentType: contentType ? contentType.slice(0, MAX_CONTENT_TYPE) : null,
     bodyBytes,
     truncated: entry.truncated || cut,
-    body: cut ? body.slice(0, (MAX_BODY_BYTES / 3) * 4) : body,
+    body: cut ? body.slice(0, Math.floor(maxBytes / 3) * 4) : body,
   }
 }
 
@@ -104,7 +103,7 @@ export const ingestInstanceRequestBodies = async (
   entries: readonly Record<string, unknown>[],
   maxPerInstance = config.instanceRequestLogs?.maxRequestsPerInstance ?? 2000
 ): Promise<IngestResult> => {
-  const parsed = entries.map(parseRequestBody)
+  const parsed = entries.map(entry => parseRequestBody(entry))
   const valid = parsed.filter(body => body !== null)
   const invalid = parsed.length - valid.length
   if (valid.length === 0) return { stored: 0, unmatched: 0, invalid }

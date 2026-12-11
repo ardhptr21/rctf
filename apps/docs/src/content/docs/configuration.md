@@ -274,6 +274,7 @@ instanceRequestLogs:
   token: a-long-random-secret
   maxRequestsPerInstance: 2000
   maxSessionsPerInstance: 500
+  maxCapturedBytes: 65536
 ```
 
 | Field | Type | Default | Description |
@@ -281,6 +282,7 @@ instanceRequestLogs:
 | `<red>instanceRequestLogs.token</red>` | `string{:ts}` | | Bearer token the instancer's log shipper sends, at least 16 characters. Request logs are off without it |
 | `<red>instanceRequestLogs.maxRequestsPerInstance</red>` | `number{:ts}` | `2000{:ts}` | Requests kept per instance; older ones are dropped but still counted |
 | `<red>instanceRequestLogs.maxSessionsPerInstance</red>` | `number{:ts}` | `500{:ts}` | TCP connections kept per instance; older ones are dropped but still counted |
+| `<red>instanceRequestLogs.maxCapturedBytes</red>` | `number{:ts}` | `65536{:ts}` | Bytes kept of each direction of a TCP connection, and of each HTTP request body, from 1 KB up to 1 MB (`1048576`). The instancer decides how much it sends, so raise its limits too |
 
 See [Request logs](/integrations/instancer/request-logs/).
 

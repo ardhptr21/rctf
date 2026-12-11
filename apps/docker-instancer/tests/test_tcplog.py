@@ -164,6 +164,21 @@ def test_transcript_is_capped_per_direction(lines: list[dict]) -> None:
     assert kept(entry, 'out') == b'hello\nAB'
 
 
+def test_transcript_stops_at_the_chunk_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tcplog, 'MAX_CHUNKS', 3)
+    session = tcplog.Session(host='h', client_ip='198.51.100.1', client_port=1, max_bytes=1024)
+    for direction in ('in', 'out', 'in', 'out', 'in'):
+        session.record(direction, b'x')
+    # the third chunk can still grow, but no fourth one starts
+    session.record('in', b'y')
+    assert session.truncated is True
+    assert [chunk[0] for chunk in session.chunks] == ['in', 'out', 'in']
+    assert bytes(session.chunks[-1][2]) == b'xxy'
+    assert session.kept == {'in': 4, 'out': 1}
+    assert session.bytes_in == 4
+    assert session.bytes_out == 2
+
+
 def test_unreachable_challenge_is_logged(lines: list[dict]) -> None:
     async def run() -> None:
         probe = socket.socket()

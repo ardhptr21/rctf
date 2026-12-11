@@ -56,6 +56,8 @@ PROXY_TCP6_LEN = 36
 IN = 'in'
 OUT = 'out'
 HTTP = 'http'
+# turns of a conversation kept per connection, as rCTF keeps
+MAX_CHUNKS = 20_000
 # a request head longer than this stops the parsing (the bytes still flow)
 MAX_HEAD_BYTES = 65536
 MAX_CHUNK_LINE = 1024
@@ -104,7 +106,10 @@ class Session:
         self.changed = True
 
         room = self.max_bytes - self.kept[direction]
-        if room <= 0:
+        merges = bool(self.chunks) and self.chunks[-1][0] == direction
+        # past MAX_CHUNKS, a long back-and-forth of tiny messages, rCTF keeps
+        # no more
+        if room <= 0 or (not merges and len(self.chunks) >= MAX_CHUNKS):
             self.truncated = True
             return
         if len(data) > room:
@@ -112,7 +117,7 @@ class Session:
             self.truncated = True
         self.kept[direction] += len(data)
 
-        if self.chunks and self.chunks[-1][0] == direction:
+        if merges:
             self.chunks[-1][2] += data
             return
         offset = round((time.monotonic() - self.started_mono) * 1000)

@@ -1,5 +1,5 @@
 import { config } from '@rctf/config'
-import { createDatabase, instanceHistory } from '@rctf/db'
+import { createDatabase, instanceHistory, instanceSessions } from '@rctf/db'
 import {
   BadPerms,
   BadToken,
@@ -7,6 +7,7 @@ import {
   GoodAdminInstance,
   GoodAdminInstances,
   GoodAdminInstanceSessions,
+  GoodAdminInstanceSessionTranscript,
   GoodInstanceSessionsIngest,
   InstanceStatus,
   Permissions,
@@ -46,6 +47,7 @@ beforeAll(async () => {
     token: TOKEN,
     maxRequestsPerInstance: 2000,
     maxSessionsPerInstance: 500,
+    maxCapturedBytes: 64 * 1024,
   }
 })
 
@@ -175,11 +177,33 @@ describe('connection log ingest', () => {
       open: false,
       truncated: false,
       error: null,
+      transcriptBytes: 11,
+    })
+    // the list leaves the transcript out; it loads on its own
+    expect(page.data.sessions[0]).not.toHaveProperty('transcript')
+    const transcript = await expectResponse(
+      await adminGet(
+        `/api/v2/admin/instances/${instance.id}/sessions/${page.data.sessions[0].id}/transcript`,
+        token
+      ),
+      GoodAdminInstanceSessionTranscript
+    )
+    expect(transcript.data).toEqual({
       transcript: [
         { dir: 'out', t: 0, data: b64('hello\n') },
         { dir: 'in', t: 900, data: b64('flag\n') },
       ],
     })
+    // another instance's connection isn't found under this one
+    const other = await startInstance('pwn-9.inst.example.com')
+    const missing = await expectResponse(
+      await adminGet(
+        `/api/v2/admin/instances/${other.id}/sessions/${page.data.sessions[0].id}/transcript`,
+        token
+      ),
+      GoodAdminInstanceSessionTranscript
+    )
+    expect(missing.data).toBeNull()
 
     const listed = await expectResponse(
       await request(app, '/api/v2/admin/instances?limit=10&offset=0', {
@@ -192,7 +216,10 @@ describe('connection log ingest', () => {
       }),
       GoodAdminInstances
     )
-    expect(listed.data.instances[0]?.sessionCount).toBe(2)
+    expect(
+      listed.data.instances.find((row: any) => row.id === instance.id)
+        ?.sessionCount
+    ).toBe(2)
   })
 
   test('a later report of an open connection replaces it and is counted once', async () => {
@@ -255,6 +282,76 @@ describe('connection log ingest', () => {
       GoodAdminInstance
     )
     expect(detail.data.sessions).toMatchObject({ total: 5, kept: 2 })
+  })
+
+  test('keeps up to maxCapturedBytes of each direction', async () => {
+    const instance = await startInstance('pwn-5.inst.example.com')
+    const big = 'A'.repeat(300 * 1024)
+    const entry = (id: string) =>
+      session('pwn-5.inst.example.com', {
+        id,
+        bytesIn: big.length,
+        transcript: [
+          { dir: 'in', t: 0, data: b64(big.slice(0, 150 * 1024)) },
+          { dir: 'in', t: 10, data: b64(big.slice(150 * 1024)) },
+          { dir: 'out', t: 20, data: b64('ok\n') },
+        ],
+      })
+
+    const kept = async (id: string) => {
+      const [row] = await getDb()
+        .select({ transcript: instanceSessions.transcript })
+        .from(instanceSessions)
+        .where(eq(instanceSessions.sessionKey, id))
+      return row!.transcript.map(chunk => chunk.dir)
+    }
+    // the default 64 KB drops both big chunks
+    await ingestInstanceSessions(getDb(), [entry('small')])
+    expect(await kept('small')).toEqual(['out'])
+    // at 1 MB both fit
+    config.instanceRequestLogs!.maxCapturedBytes = 1024 * 1024
+    try {
+      await ingestInstanceSessions(getDb(), [entry('large')])
+    } finally {
+      config.instanceRequestLogs!.maxCapturedBytes = 64 * 1024
+    }
+    expect(await kept('large')).toEqual(['in', 'in', 'out'])
+    const token = await adminToken()
+    const page = await expectResponse(
+      await adminGet(
+        `/api/v2/admin/instances/${instance.id}/sessions?limit=10&offset=0`,
+        token
+      ),
+      GoodAdminInstanceSessions
+    )
+    const byKept = page.data.sessions.map((row: any) => [
+      row.truncated,
+      row.transcriptBytes,
+    ])
+    expect(byKept).toContainEqual([true, 3])
+    expect(byKept).toContainEqual([false, big.length + 3])
+  })
+
+  test('a transcript past the chunk limit is cut, not refused', async () => {
+    await startInstance('pwn-6.inst.example.com')
+    const chunks = Array.from({ length: 20_005 }, (_, i) => ({
+      dir: i % 2 === 0 ? 'in' : 'out',
+      t: i,
+      data: b64('x'),
+    }))
+    const result = await ingestInstanceSessions(getDb(), [
+      session('pwn-6.inst.example.com', { id: 'chatty', transcript: chunks }),
+    ])
+    expect(result).toEqual({ stored: 1, unmatched: 0, invalid: 0 })
+    const [row] = await getDb()
+      .select({
+        truncated: instanceSessions.truncated,
+        transcript: instanceSessions.transcript,
+      })
+      .from(instanceSessions)
+      .where(eq(instanceSessions.sessionKey, 'chatty'))
+    expect(row!.truncated).toBe(true)
+    expect(row!.transcript).toHaveLength(20_000)
   })
 
   test('requires admin permissions', async () => {
